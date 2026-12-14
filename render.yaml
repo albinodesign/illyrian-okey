@@ -1,0 +1,39 @@
+# Render Blueprint — one-click deploy for ILLYRIAN OKEY
+# https://render.com/deploy?repo=https://github.com/albinodesign/illyrian-okey
+#
+# The free plan is fine for a first game with friends, but Render free web
+# services sleep after ~15 minutes idle and use an ephemeral filesystem, so
+# in-progress rooms are lost on sleep/redeploy. For a reliable permanent table:
+#   1. Change plan to "starter" (or higher)
+#   2. Uncomment the `disk` block below (mountPath /data)
+#   3. Set NEXT_PUBLIC_APP_URL to your https://… URL and redeploy
+services:
+  - type: web
+    name: illyrian-okey
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: auto
+      - key: DATA_DIR
+        value: /data
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: HOST_TRANSFER_GRACE_MS
+        value: "10000"
+      - key: TURN_GRACE_MS
+        value: "90000"
+      - key: LOBBY_SEAT_GRACE_MS
+        value: "300000"
+    # disk:
+    #   name: illyrian-data
+    #   mountPath: /data
+    #   sizeGB: 1

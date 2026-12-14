@@ -125,6 +125,40 @@ WantedBy=multi-user.target
 
 Ensure `/var/lib/illyrian-okey` exists and is owned by `okey`. Put `SESSION_SECRET` in `/etc/illyrian-okey.env` with mode `0600`.
 
+## 5b. One-click cloud platforms (Render / Railway)
+
+**Why not Vercel?** ILLYRIAN OKEY needs a long-lived Node process for Socket.IO WebSockets, server-side timers for reconnection/forfeit handling, and a writable disk for SQLite snapshots. Vercel Functions are serverless and ephemeral; deploying this architecture there would break realtime multiplayer. Use a container host instead.
+
+### Render (free tier available)
+
+1. Push this repository to GitHub (already at `https://github.com/albinodesign/illyrian-okey`).
+2. Open `https://render.com/deploy?repo=https://github.com/albinodesign/illyrian-okey` and sign in with GitHub.
+3. Render reads `render.yaml` and creates the Docker web service `illyrian-okey` in the Frankfurt region with a generated `SESSION_SECRET` and health check `/api/health`.
+4. Once live, share the `https://<service>.onrender.com` URL. For PWA installation and correct OpenGraph metadata, set `NEXT_PUBLIC_APP_URL` to that URL and trigger a manual redeploy.
+
+Free-plan caveats: the service sleeps after ~15 minutes without traffic (first visitor waits ~30–60 s for cold start), and the filesystem is ephemeral so in-progress rooms are lost on sleep, restart or redeploy. For a permanent friends table, switch the instance to **Starter** and uncomment the `disk` block in `render.yaml` (1 GB mounted at `/data`), then redeploy. With a persistent disk, SQLite snapshots and finished-match history survive restarts and deploys.
+
+### Railway
+
+1. Create a new Railway project → **Deploy from GitHub repo** → `albinodesign/illyrian-okey`. `railway.json` selects the Dockerfile builder, single replica, health check `/api/health` and on-failure restarts.
+2. Add a **Volume** mounted at `/data`.
+3. Set variables: `SESSION_SECRET` (random 32+ chars), `DATA_DIR=/data`, `COOKIE_SECURE=auto`, `NEXT_PUBLIC_APP_URL=https://<your-domain>`.
+4. Generate a domain under Settings → Networking.
+
+Railway keeps the container always-on with persistent storage (usage falls under its trial/Hobby credit; check current pricing). Both platforms terminate TLS and forward `X-Forwarded-Proto: https`, so `COOKIE_SECURE=auto` marks cookies `Secure`.
+
+### Ephemeral public demo without an account
+
+For a quick “play tonight” URL while your own computer stays awake, run the production server locally and expose it through a Cloudflare Quick Tunnel:
+
+```bash
+NODE_ENV=production PORT=3000 HOST=127.0.0.1 COOKIE_SECURE=auto npm start
+# in a second terminal:
+cloudflared tunnel --url http://127.0.0.1:3000
+```
+
+Cloudflare prints a temporary `https://<random>.trycloudflare.com` URL with working WebSockets and TLS. The URL and game exist only while both processes (and the computer) stay running. This is ideal for a private game night, not for a permanent link.
+
 ## 6. Docker
 
 A multi-stage `Dockerfile` and `.dockerignore` are included (Node 24 slim, non-root user, `/data` volume, healthcheck using `fetch` against `/api/health`). Docker was not available in the development environment, so the image build itself is unverified here; the commands mirror the tested local production build.
