@@ -1,0 +1,231 @@
+import { expect, devices, type Browser, type BrowserContext, type Page } from '@playwright/test';
+
+export type MobileKind = 'iphone13' | 'iphoneSE' | 'iphoneMax' | 'pixel7';
+
+const DEVICE_MAP = {
+  iphone13: devices['iPhone 13'],
+  iphoneSE: devices['iPhone SE'],
+  iphoneMax: devices['iPhone 14 Pro Max'],
+  pixel7: devices['Pixel 7'],
+} as const;
+
+export interface MobileSession {
+  context: BrowserContext;
+  page: Page;
+  errors: string[];
+}
+
+export async function launchMobile(browser: Browser, kind: MobileKind = 'iphone13'): Promise<MobileSession> {
+  const device = DEVICE_MAP[kind];
+  const context = await browser.newContext({
+    ...device,
+    locale: 'en-US',
+    colorScheme: 'dark',
+    reducedMotion: 'no-preference',
+  });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(`pageerror: ${String(error)}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      const text = message.text();
+      // Ignore expected transport noise when a test intentionally drops the network.
+      if (!text.includes('WebSocket connection') && !text.includes('net::ERR_INTERNET_DISCONNECTED')) {
+        errors.push(`console: ${text}`);
+      }
+    }
+  });
+  return { context, page, errors };
+}
+
+export async function closeSessions(sessions: MobileSession[]): Promise<void> {
+  await Promise.allSettled(sessions.map((session) => session.context.close()));
+}
+
+export async function createLobby(
+  page: Page,
+  name = 'Alban',
+  avatar?: string,
+): Promise<string> {
+  await page.goto('/create');
+  await expect(page.getByRole('heading', { name: 'Create a table' })).toBeVisible();
+  await page.getByLabel('Your name').fill(name);
+  if (avatar) await page.getByRole('radio', { name: avatar }).click();
+  await page.getByRole('button', { name: 'Create private table' }).click();
+  await page.waitForURL(/\/room\/ILLY-[A-Z0-9]{4}$/, { timeout: 15_000 });
+  const code = new URL(page.url()).pathname.split('/').pop()!;
+  await expect(page.locator('.seat-card').filter({ hasText: name })).toBeVisible();
+  return code;
+}
+
+export async function expectSeated(page: Page, name: string): Promise<void> {
+  await expect(page.locator('.seat-card').filter({ hasText: name })).toBeVisible({ timeout: 10_000 });
+}
+
+export async function joinViaInvite(
+  page: Page,
+  code: string,
+  name: string,
+  avatar?: string,
+): Promise<void> {
+  await page.goto(`/room/${code}`);
+  await expect(page.getByRole('button', { name: 'Take a seat' })).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel('Your name').fill(name);
+  if (avatar) await page.getByRole('radio', { name: avatar }).click();
+  await page.getByRole('button', { name: 'Take a seat' }).click();
+  await expectSeated(page, name);
+}
+
+export async function joinViaCode(
+  page: Page,
+  code: string,
+  name: string,
+  avatar?: string,
+): Promise<void> {
+  await page.goto('/join');
+  await expect(page.getByRole('heading', { name: 'Join a table' })).toBeVisible();
+  await page.getByLabel('Table code').fill(code);
+  await page.getByLabel('Your name').fill(name);
+  if (avatar) await page.getByRole('radio', { name: avatar }).click();
+  await page.getByRole('button', { name: 'Take a seat' }).click();
+  await page.waitForURL(new RegExp(`/room/${code}$`), { timeout: 10_000 });
+  await expectSeated(page, name);
+}
+
+export async function readyAll(pages: Page[]): Promise<void> {
+  const host = pages[0]!;
+  for (const page of pages) {
+    const ready = page.getByRole('button', { name: /^I'm ready$/ });
+    await expect(ready).toBeEnabled();
+    await ready.click();
+  }
+  await expect(host.getByRole('button', { name: 'Start match' })).toBeEnabled({ timeout: 8_000 });
+}
+
+export async function startMatch(hostPage: Page, pages: Page[]): Promise<void> {
+  await readyAll(pages);
+  await hostPage.getByRole('button', { name: 'Start match' }).click();
+  for (const page of pages) {
+    await expect(page.locator('.game-screen')).toBeVisible({ timeout: 12_000 });
+    await expect(page.locator('.tile-rack .rack-tile-btn').first()).toBeVisible({ timeout: 8_000 });
+  }
+}
+
+export interface TableSetup {
+  code: string;
+  host: Page;
+  pages: Page[];
+  names: string[];
+}
+
+export async function setupTable(
+  browser: Browser,
+  options: { kinds?: MobileKind[]; names?: string[]; avatars?: string[] } = {},
+): Promise<{ setup: TableSetup; sessions: MobileSession[] }> {
+  const kinds = options.kinds ?? ['iphone13', 'iphone13', 'pixel7', 'iphoneSE'];
+  const names = options.names ?? ['Alban', 'Elona', 'Ardit', 'Vjosa'];
+  const avatars = options.avatars ?? ['Eagle wing', 'Sun of the south', 'Stone tower', 'Flame'];
+  const sessions: MobileSession[] = [];
+  for (let i = 0; i < 4; i++) sessions.push(await launchMobile(browser, kinds[i]!));
+  const pages = sessions.map((s) => s.page);
+  const code = await createLobby(pages[0]!, names[0]!, avatars[0]);
+  await joinViaInvite(pages[1]!, code, names[1]!, avatars[1]);
+  await joinViaCode(pages[2]!, code, names[2]!, avatars[2]);
+  await joinViaInvite(pages[3]!, code, names[3]!, avatars[3]);
+  for (const page of pages) {
+    await expect(page.locator('.seat-card').filter({ hasNotText: 'Open seat' })).toHaveCount(4, { timeout: 10_000 });
+  }
+  return { setup: { code, host: pages[0]!, pages, names }, sessions };
+}
+
+export async function rackCount(page: Page): Promise<number> {
+  return page.locator('.tile-rack .rack-tile-btn').count();
+}
+
+export async function rackLabels(page: Page): Promise<string[]> {
+  return page.locator('.tile-rack .rack-tile-btn').evaluateAll((els) =>
+    els.map((el) => el.getAttribute('aria-label') ?? ''),
+  );
+}
+
+export async function rackTileIds(page: Page): Promise<string[]> {
+  return page.locator('.tile-rack .rack-tile-btn').evaluateAll((els) =>
+    els.map((el) => el.getAttribute('data-tile-id') ?? ''),
+  );
+}
+
+export async function findStarter(pages: Page[]): Promise<Page> {
+  for (const page of pages) {
+    await expect(page.locator('.tile-rack .rack-tile-btn').first()).toBeVisible({ timeout: 10_000 });
+  }
+  for (const page of pages) {
+    if ((await rackCount(page)) === 15) return page;
+  }
+  throw new Error('No starter page with 15 tiles found');
+}
+
+/** Locates a rack tile button by its accessible name (aria-label). */
+export function rackButton(page: Page, pattern: RegExp) {
+  return page.locator('.tile-rack').getByRole('button', { name: pattern });
+}
+
+/** Real touch drag via the Chrome DevTools Protocol (touchStart → touchMove… → touchEnd). */
+export async function touchDrag(
+  page: Page,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  steps = 9,
+): Promise<void> {
+  const client = await page.context().newCDPSession(page);
+  const point = (x: number, y: number) => ({ x, y, id: 1, radiusX: 5, radiusY: 5, force: 1 });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(from.x, from.y)] });
+  for (let i = 1; i <= steps; i++) {
+    const x = from.x + ((to.x - from.x) * i) / steps;
+    const y = from.y + ((to.y - from.y) * i) / steps;
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(x, y)] });
+    await page.waitForTimeout(20);
+  }
+  await page.waitForTimeout(70);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(220);
+  await client.detach().catch(() => undefined);
+}
+
+export async function centerOf(locator: ReturnType<Page['locator']>): Promise<{ x: number; y: number }> {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('Element has no bounding box');
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** Returns the page whose center status shows it is their draw phase. */
+export async function waitForDrawTurn(pages: Page[], timeout = 12_000): Promise<Page> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    for (const page of pages) {
+      const text = await page.locator('.table-status').textContent().catch(() => '');
+      if (text && /Your turn · draw or take the discard/.test(text.replace(/\s+/g, ' '))) return page;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('Timed out waiting for a player draw turn');
+}
+
+/** Returns the page whose center status shows it is their discard phase. */
+export async function waitForDiscardTurn(pages: Page[], timeout = 12_000): Promise<Page> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    for (const page of pages) {
+      const text = await page.locator('.table-status').textContent().catch(() => '');
+      const normalized = (text ?? '').replace(/\s+/g, ' ');
+      if (/Your turn · discard a tile/.test(normalized) || /Your turn · discard one tile/.test(normalized)) {
+        return page;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('Timed out waiting for a player discard turn');
+}
+
+export async function ownName(page: Page): Promise<string> {
+  return (await page.locator('.own-name').textContent())?.trim() ?? '';
+}
