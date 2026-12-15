@@ -129,14 +129,21 @@ Ensure `/var/lib/illyrian-okey` exists and is owned by `okey`. Put `SESSION_SECR
 
 **Why not Vercel?** ILLYRIAN OKEY needs a long-lived Node process for Socket.IO WebSockets, server-side timers for reconnection/forfeit handling, and a writable disk for SQLite snapshots. Vercel Functions are serverless and ephemeral; deploying this architecture there would break realtime multiplayer. Use a container host instead.
 
-### Render (free tier available)
+### Render (genuinely free, recommended)
 
 1. Push this repository to GitHub (already at `https://github.com/albinodesign/illyrian-okey`).
-2. Open `https://render.com/deploy?repo=https://github.com/albinodesign/illyrian-okey` and sign in with GitHub.
-3. Render reads `render.yaml` and creates the Docker web service `illyrian-okey` in the Frankfurt region with a generated `SESSION_SECRET` and health check `/api/health`.
-4. Once live, share the `https://<service>.onrender.com` URL. For PWA installation and correct OpenGraph metadata, set `NEXT_PUBLIC_APP_URL` to that URL and trigger a manual redeploy.
+2. Open `https://render.com/deploy?repo=https://github.com/albinodesign/illyrian-okey` and sign in with GitHub (free Render account; **no credit card required** for the free web-service plan).
+3. Render reads `render.yaml` and creates the native Node web service `illyrian-okey` in Frankfurt, running `npm ci && npm run build` then `npm start`, with a generated `SESSION_SECRET` and health check `/api/health`.
+4. Once live, share the `https://<service>.onrender.com` URL. For PWA installation and correct OpenGraph metadata, set `NEXT_PUBLIC_APP_URL` to that URL and trigger a manual redeploy (invite links themselves always use the current browser origin, so the game works before this step too).
 
-Free-plan caveats: the service sleeps after ~15 minutes without traffic (first visitor waits ~30–60 s for cold start), and the filesystem is ephemeral so in-progress rooms are lost on sleep, restart or redeploy. For a permanent friends table, switch the instance to **Starter** and uncomment the `disk` block in `render.yaml` (1 GB mounted at `/data`), then redeploy. With a persistent disk, SQLite snapshots and finished-match history survive restarts and deploys.
+Free-plan behaviour and what to expect:
+
+- **Cold start:** the service sleeps after ~15 minutes without traffic. Opening the URL wakes it; the first request can take ~30–60 seconds. Open the link a minute before game night, then share it.
+- **During play:** an active Socket.IO WebSocket keeps the instance awake and connected, so a live game night is stable. Reconnection after refresh/app switch works while the service is awake.
+- **Ephemeral data:** free instances have no persistent disk. If everyone leaves for 15+ minutes, the service sleeps and in-memory/room SQLite state is lost; also lost on redeploy. For occasional casual play this is fine — start a fresh lobby each session. Finished-match history is not permanent on the free plan.
+- **Permanent/always-on:** switch the service to Starter and add a persistent disk mounted at `/data`, then set `DATA_DIR=/data` and redeploy. With a disk, SQLite snapshots and match records survive restarts/deploys, and there is no cold start.
+- **Do not use Vercel:** serverless functions cannot host this Socket.IO long-lived process + SQLite model.
+- **Do not use a Cloudflare Quick Tunnel as production hosting:** it is only a temporary tunnel through your Mac. A free Quick Tunnel URL dies when the Mac sleeps, restarts or `cloudflared` stops — this is expected, not a bug in the game.
 
 ### Railway
 

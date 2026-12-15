@@ -51,9 +51,10 @@ Health check: `GET /api/health` → `{ "status": "ok", ... }`.
 
 This app needs **one always-on Node process with WebSocket support**, so Vercel serverless is not suitable. The repository includes ready-made configs for the two easiest hosts:
 
-- **Render (recommended, free tier available):** [Deploy to Render](https://render.com/deploy?repo=https://github.com/albinodesign/illyrian-okey) — sign in with GitHub, approve the Blueprint (`render.yaml`), and Render builds the Dockerfile and gives you an `https://…onrender.com` URL. Free services sleep after ~15 minutes idle and use ephemeral storage, so rooms are lost on sleep/redeploy. For a permanent table: switch to Starter and uncomment the `disk` block in `render.yaml` (`/data` volume).
+- **Render (recommended, genuinely free):** [Deploy to Render](https://render.com/deploy?repo=https://github.com/albinodesign/illyrian-okey) — sign in with GitHub, approve the Blueprint (`render.yaml`), and Render builds/starts the native Node service and gives you a permanent `https://…onrender.com` URL. No credit card is required. The free instance sleeps after ~15 idle minutes (first visit takes ~30–60 s to wake) and has an ephemeral filesystem. **For a game night:** open the URL once, wait for the lobby, then invite your friends; an active WebSocket keeps the service awake while you play. If everybody leaves for 15+ minutes, the table state is gone — just create a fresh lobby next time. For always-on hosting and persistent history, switch to Starter and use a `/data` disk.
 - **Railway:** create a project from the GitHub repo (`railway.json` is included), add a volume mounted at `/data`, and set `SESSION_SECRET`.
 - **Any VPS / Docker host:** `docker build` + `docker run` with a volume at `/data` (see `docs/DEPLOYMENT.md` for nginx, systemd, backups, TLS and health checks).
+- **Important:** a Cloudflare Quick Tunnel (`cloudflared tunnel --url …`) is **not hosting** — it only forwards traffic while your Mac is awake and the process runs. That is why the old `trycloudflare.com` link dies after a day/sleep. Use Render (free) for a permanent URL.
 
 After the first deploy, set `NEXT_PUBLIC_APP_URL` to your live HTTPS URL and redeploy so OpenGraph metadata uses the right domain.
 

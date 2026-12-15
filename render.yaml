@@ -1,22 +1,27 @@
-# Render Blueprint — one-click deploy for ILLYRIAN OKEY
-# https://render.com/deploy?repo=https://github.com/albinodesign/illyrian-okey
+# Render Blueprint — free, permanent HTTPS URL for ILLYRIAN OKEY
+# Deploy: https://render.com/deploy?repo=https://github.com/albinodesign/illyrian-okey
 #
-# The free plan is fine for a first game with friends, but Render free web
-# services sleep after ~15 minutes idle and use an ephemeral filesystem, so
-# in-progress rooms are lost on sleep/redeploy. For a reliable permanent table:
-#   1. Change plan to "starter" (or higher)
-#   2. Uncomment the `disk` block below (mountPath /data)
-#   3. Set NEXT_PUBLIC_APP_URL to your https://… URL and redeploy
+# Free plan: Render sleeps after ~15 idle minutes (first visit takes ~30–60 s to
+# wake) and has an ephemeral filesystem. That is fine for a game night: once the
+# first player opens the lobby and WebSockets are active, the service stays up,
+# and rooms live in memory. If everyone leaves for 15+ minutes, the table state
+# is gone (open a fresh lobby next time). No credit card is required for free.
+#
+# For an always-on table with persistent history, switch this service to
+# Starter and mount a disk at /data (then set DATA_DIR=/data).
 services:
   - type: web
     name: illyrian-okey
-    runtime: docker
+    runtime: node
     plan: free
     region: frankfurt
-    dockerfilePath: ./Dockerfile
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
+      - key: NODE_VERSION
+        value: 22.22.3
       - key: NODE_ENV
         value: production
       - key: SESSION_SECRET
@@ -24,7 +29,7 @@ services:
       - key: COOKIE_SECURE
         value: auto
       - key: DATA_DIR
-        value: /data
+        value: ./data
       - key: NEXT_TELEMETRY_DISABLED
         value: "1"
       - key: HOST_TRANSFER_GRACE_MS
@@ -33,7 +38,3 @@ services:
         value: "90000"
       - key: LOBBY_SEAT_GRACE_MS
         value: "300000"
-    # disk:
-    #   name: illyrian-data
-    #   mountPath: /data
-    #   sizeGB: 1
