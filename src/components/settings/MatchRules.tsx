@@ -7,6 +7,7 @@ import {
   type MatchSettings,
 } from '../../shared/settings';
 import { useApp } from '../providers/AppProvider';
+import { PlayerCountSelector } from './PlayerCountSelector';
 
 export function summarizeRules(settings: MatchSettings, t: (key: string, vars?: Record<string, string | number>) => string): string {
   return t('lobby.rulesSummary', {
@@ -77,10 +78,12 @@ export function MatchRulesEditor({
   value,
   onChange,
   readOnly = false,
+  minPlayerCount = 1,
 }: {
   value: MatchSettings;
   onChange: (next: MatchSettings) => void;
   readOnly?: boolean;
+  minPlayerCount?: number;
 }) {
   const { t } = useApp();
   const patch = (partial: Partial<MatchSettings>) => {
@@ -95,6 +98,17 @@ export function MatchRulesEditor({
           {t('rule.readOnly')}
         </div>
       )}
+      <div className="eyebrow mb-1.5 mt-1">{t('rule.playerCount')}</div>
+      <div className="panel mb-4 rounded-2xl px-4 py-3.5">
+        <PlayerCountSelector
+          value={value.playerCount}
+          onChange={(playerCount) => patch({ playerCount })}
+          minPlayerCount={minPlayerCount}
+          readOnly={readOnly}
+        />
+        <p className="mt-1 text-[11px] leading-relaxed text-[#8f8578]">{t('rule.playerCountDesc')}</p>
+      </div>
+      <div className="eyebrow mb-1.5">{t('settings.gameplayTitle')}</div>
       <div className="panel rounded-2xl px-4">
         <Stepper
           label={t('rule.startingPoints')}

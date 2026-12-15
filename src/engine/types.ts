@@ -6,6 +6,14 @@
 export const SEAT_COUNT = 4;
 export type Seat = 0 | 1 | 2 | 3;
 export const SEATS: readonly Seat[] = [0, 1, 2, 3];
+export const PLAYER_COUNTS = [2, 3, 4] as const;
+export type PlayerCount = (typeof PLAYER_COUNTS)[number];
+export type ScoreList = number[];
+
+/** Active seat numbers for a table size (contiguous from 0). */
+export function activeSeats(playerCount: PlayerCount): Seat[] {
+  return SEATS.slice(0, playerCount);
+}
 
 export const TILE_COLORS = ['red', 'yellow', 'blue', 'black'] as const;
 export type TileColor = (typeof TILE_COLORS)[number];
@@ -87,12 +95,14 @@ export interface RoundResult {
 
 export interface RoundState {
   roundNumber: number;
+  /** Number of active players at this table (2, 3 or 4). */
+  playerCount: PlayerCount;
   starterSeat: Seat;
   turnSeat: Seat;
   phase: RoundPhase;
   indicator: NumberTile;
   okey: TileFace;
-  hands: [Tile[], Tile[], Tile[], Tile[]];
+  hands: Tile[][];
   stock: Tile[];
   discards: DiscardEntry[];
   /** Tile drawn or taken this turn (private to the current player until revealed). */
@@ -126,10 +136,14 @@ export class GameRuleError extends Error {
   }
 }
 
-export function nextSeat(seat: Seat): Seat {
-  return ((seat + 1) % SEAT_COUNT) as Seat;
+export function isPlayerCount(value: unknown): value is PlayerCount {
+  return value === 2 || value === 3 || value === 4;
 }
 
-export function previousSeat(seat: Seat): Seat {
-  return ((seat + SEAT_COUNT - 1) % SEAT_COUNT) as Seat;
+export function nextSeat(seat: Seat, playerCount: PlayerCount = 4): Seat {
+  return ((seat + 1) % playerCount) as Seat;
+}
+
+export function previousSeat(seat: Seat, playerCount: PlayerCount = 4): Seat {
+  return ((seat + playerCount - 1) % playerCount) as Seat;
 }

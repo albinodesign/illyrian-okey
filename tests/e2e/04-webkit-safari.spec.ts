@@ -72,7 +72,8 @@ test.describe('iPhone Safari (WebKit engine)', () => {
       expect(next).not.toBe(starter);
       await expect(next.getByRole('button', { name: 'Draw tile' })).toBeEnabled();
       await next.getByRole('button', { name: 'Draw tile' }).tap();
-      await expect(next.locator('.table-status')).toContainText('Your turn · discard a tile');
+      await expect(next.locator('.own-turn-pill')).toBeVisible();
+      await expect(next.getByRole('button', { name: 'Draw tile' })).toHaveCount(0);
       expect(await rackCount(next)).toBe(15);
       const newTile = rackButton(next, /new tile/);
       await newTile.tap();
@@ -107,12 +108,12 @@ test.describe('iPhone Safari (WebKit engine)', () => {
     // Rotate to landscape (iPhone 13 landscape logical size).
     for (const page of pages) await page.setViewportSize({ width: 844, height: 390 });
     await expect(starter.locator('.game-screen')).toHaveAttribute('data-orientation', 'landscape');
-    await expect(starter.locator('.tile-rack-row')).toHaveCount(1);
+    await expect(starter.locator('.rack-shelf')).toHaveCount(1);
     const box = await starter.locator('.game-action-bar').boundingBox();
     expect(box).not.toBeNull();
     expect(box!.y + box!.height).toBeLessThanOrEqual(391);
     for (const page of pages) await page.setViewportSize(original[pages.indexOf(page)]!);
-    await expect(starter.locator('.tile-rack-row')).toHaveCount(2);
+    await expect(starter.locator('.rack-shelf')).toHaveCount(2);
     // Win the round with the rigged final discard.
     await rackButton(starter, /^Yellow 13$/).tap();
     await starter.getByRole('button', { name: 'Discard tile' }).tap();

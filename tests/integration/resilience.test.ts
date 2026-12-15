@@ -95,9 +95,6 @@ describe('reconnection and seat reservation', () => {
       expect(view.round!.discards).toHaveLength(0); // nothing was auto-discarded
       expect(view.round!.turnSeat).toBe(turnBefore);
       expect(view.round!.turnDeadline).not.toBeNull();
-      expect(
-        view.chat.some((m) => m.kind === 'system' && m.event.type === 'disconnected' && m.event.seat === starterSeat),
-      ).toBe(true);
     }
     await sleep(80);
     expect(others[0]!.latest()!.round!.discards).toHaveLength(0);
@@ -122,9 +119,6 @@ describe('reconnection and seat reservation', () => {
           v.round!.turnDeadline === null,
       );
       expect(view.round!.discards).toHaveLength(0);
-      expect(
-        view.chat.some((m) => m.kind === 'system' && m.event.type === 'reconnected' && m.event.seat === starterSeat),
-      ).toBe(true);
     }
 
     // The game resumes normally: the returning starter makes the first discard.
@@ -150,9 +144,6 @@ describe('reconnection and seat reservation', () => {
     const bAsHost = await b.waitForState((v) => v.hostSeat === 1, 2500);
     expect(bAsHost.players.find((p) => p.seat === 0)!.connected).toBe(false);
     expect(bAsHost.players[1]!.isHost).toBe(true);
-    expect(
-      bAsHost.chat.some((m) => m.kind === 'system' && m.event.type === 'host-changed' && m.event.seat === 1),
-    ).toBe(true);
 
     // Host reconnects but does not regain host automatically.
     const a2 = await TestClient.withCookie(core.baseUrl, a.cookie);
@@ -226,7 +217,6 @@ describe('reconnection and seat reservation', () => {
     expect(finished.match.matchResult!.ranking[3]).toMatchObject({ seat: 0, rank: 4, forfeited: true });
     expect(finished.round!.discards).toHaveLength(0); // no invented moves
     expect(finished.hostSeat).toBe(1); // host passed to the next connected player
-    expect(finished.chat.some((m) => m.kind === 'system' && m.event.type === 'match-abandoned')).toBe(true);
     // Scores at abandonment are kept untouched.
     expect(finished.match.scores).toEqual([20, 20, 20, 20]);
 

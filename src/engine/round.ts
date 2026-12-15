@@ -1,8 +1,9 @@
 import {
   GameRuleError,
+  isPlayerCount,
   nextSeat,
   previousSeat,
-  SEAT_COUNT,
+  type PlayerCount,
   type RoundState,
   type Seat,
   type Tile,
@@ -12,35 +13,45 @@ import {
   FULL_DECK_SIZE,
   isRealOkey,
   isWildTile,
-  okeyFaceFromIndicator,
   shuffleTiles,
+  type DealResult,
 } from './tiles';
 import { validateWinningHand } from './solver';
 
 export interface CreateRoundOptions {
   roundNumber: number;
   starterSeat: Seat;
+  /** Active players at the table. Defaults to the classic four-player game. */
+  playerCount?: PlayerCount;
   /** A complete, already shuffled 106-tile deck. Top of deck = index 0. */
   deck: readonly Tile[];
 }
 
 export function createRound(options: CreateRoundOptions): RoundState {
   const { roundNumber, starterSeat, deck } = options;
+  const playerCount = options.playerCount ?? 4;
+  if (!isPlayerCount(playerCount)) {
+    throw new GameRuleError('INVALID_DECK', 'Player count must be 2, 3 or 4.');
+  }
+  if (starterSeat < 0 || starterSeat >= playerCount) {
+    throw new GameRuleError('INVALID_SEAT', 'Starter seat is not active for this table size.');
+  }
   if (deck.length !== FULL_DECK_SIZE) {
     throw new GameRuleError('INVALID_DECK', 'Deck must contain 106 tiles.');
   }
   if (new Set(deck.map((t) => t.id)).size !== FULL_DECK_SIZE) {
     throw new GameRuleError('INVALID_DECK', 'Deck tile IDs must be unique.');
   }
-  let dealt;
+  let dealt: DealResult;
   try {
-    dealt = dealRound(deck, starterSeat);
+    dealt = dealRound(deck, starterSeat, playerCount);
   } catch (error) {
     throw new GameRuleError('INVALID_DECK', error instanceof Error ? error.message : 'Invalid deck.');
   }
 
   return {
     roundNumber,
+    playerCount,
     starterSeat,
     turnSeat: starterSeat,
     phase: 'awaiting-first-discard',
@@ -115,7 +126,7 @@ export function takeDiscard(state: RoundState, seat: Seat): Tile {
     throw new GameRuleError('NOT_YOUR_TURN');
   }
   const top = state.discards[state.discards.length - 1];
-  if (!top || top.bySeat !== previousSeat(seat)) {
+  if (!top || top.bySeat !== previousSeat(seat, state.playerCount)) {
     throw new GameRuleError('DISCARD_NOT_AVAILABLE', 'There is no discard available to take.');
   }
   state.discards.pop();
@@ -182,7 +193,7 @@ function performDiscard(state: RoundState, seat: Seat, tileId: string, first: bo
   }
 
   void first;
-  state.turnSeat = nextSeat(seat);
+  state.turnSeat = nextSeat(seat, state.playerCount);
   state.phase = 'awaiting-draw';
   return false;
 }
@@ -247,4 +258,3 @@ export function isCurrentPlayersWild(tile: Tile, state: RoundState): boolean {
   return isWildTile(tile, state.okey);
 }
 
-export { SEAT_COUNT };

@@ -20,8 +20,8 @@ type Lang = 'en' | 'sq';
 const QUICK: Record<Lang, Array<{ title: string; body: string }>> = {
   en: [
     {
-      title: '1 · The goal',
-      body: 'Be the first to arrange 14 tiles into valid runs and sets (or seven pairs) and discard your 15th tile. The server checks every win.',
+      title: '1 · Tables for 2, 3 or 4 players',
+      body: 'The host picks 2, 3 or 4 players. Every table uses the same 106 tiles and the same 14-tile hand rules: the starter takes 15 tiles, everyone else 14, and the rest form the stock (76 tiles for 2 players, 62 for 3, 48 for 4). Turns simply cycle through the players present.',
     },
     {
       title: '2 · Indicator & Okey',
@@ -29,7 +29,7 @@ const QUICK: Record<Lang, Array<{ title: string; body: string }>> = {
     },
     {
       title: '3 · Your turn',
-      body: 'The starter holds 15 tiles and discards first without drawing. After that, draw the top stock tile or take the previous discard, then discard one tile. A tile you just took from the discard cannot be discarded back that turn.',
+      body: 'The starter discards first without drawing. After that, draw the top stock tile or take the previous player’s discard, then discard one tile. A tile you just took from the discard cannot be discarded back that turn.',
     },
     {
       title: '4 · Melds',
@@ -44,14 +44,18 @@ const QUICK: Record<Lang, Array<{ title: string; body: string }>> = {
       body: 'Everyone starts at 20. An ordinary win costs each opponent 2 points; seven pairs or discarding a real Okey costs 4. Bonuses never stack. The match ends when someone reaches 0 or fewer; highest score wins.',
     },
     {
-      title: '7 · Disconnects',
+      title: '7 · Organizing tiles',
+      body: 'Drag tiles to reorder them. Use Color, Number or Manual to sort. Tap the Groups button, then tap + or − between tiles to add up to four wider group spaces. Manual order and group spaces stay saved for the round.',
+    },
+    {
+      title: '8 · Disconnects',
       body: 'Refresh or switch apps freely — your seat and hand are kept. If a disconnected player’s turn waits 90 seconds, the match ends as abandoned and they are ranked last. Leaving an active match is a forfeit.',
     },
   ],
   sq: [
     {
-      title: '1 · Qëllimi',
-      body: 'Bëhu i pari që rendit 14 pllaka në seri e grupe të vlefshme (ose shtatë çifte) dhe hedh pllakën e 15-të. Serveri verifikon çdo fitore.',
+      title: '1 · Tavolina me 2, 3 ose 4 lojtarë',
+      body: 'Pritësi zgjedh 2, 3 ose 4 lojtarë. Çdo tavolinë përdor të njëjtat 106 pllaka dhe të njëjtat rregulla 14-pllakësh: fillestari merr 15 pllaka, të tjerët 14, dhe pjesa tjetër formon pakon (76 pllaka për 2 lojtarë, 62 për 3, 48 për 4). Radha qarkullon thjesht mes lojtarëve të pranishëm.',
     },
     {
       title: '2 · Treguesi & Okey',
@@ -59,7 +63,7 @@ const QUICK: Record<Lang, Array<{ title: string; body: string }>> = {
     },
     {
       title: '3 · Radha jote',
-      body: 'Lojtari i parë ka 15 pllaka dhe hedh i pari pa tërhequr. Më pas, tërhiq pllakën e sipërme të pakos ose merr hedhjen e lojtarit para teje, pastaj hidh një pllakë. Pllaka që sapo more nga hedhja nuk mund të hidhet sërish atë radhë.',
+      body: 'Fillestari hedh i pari pa tërhequr. Më pas, tërhiq pllakën e sipërme të pakos ose merr hedhjen e lojtarit para teje, pastaj hidh një pllakë. Pllaka që sapo more nga hedhja nuk mund të hidhet sërish atë radhë.',
     },
     {
       title: '4 · Kombinimet',
@@ -74,7 +78,11 @@ const QUICK: Record<Lang, Array<{ title: string; body: string }>> = {
       body: 'Të gjithë nisin me 20 pikë. Fitore e zakonshme: çdo kundërshtar humb 2 pikë; shtatë çifte ose hedhje e një Okey të vërtetë: 4 pikë. Bonuset nuk mblidhen. Partia mbaron kur dikush zbret në 0 ose më poshtë; fiton pikët më të larta.',
     },
     {
-      title: '7 · Shkëputjet',
+      title: '7 · Organizimi i pllakave',
+      body: 'Zhvendos pllakat për t’i rirenditur. Përdor Ngjyra, Numri ose Manual për t’i renditur. Trokit butonin Grupet dhe më pas + ose − mes pllakave për të shtuar deri në katër hapësira më të gjera grupi. Rendi manual dhe hapësirat ruhen për raundin.',
+    },
+    {
+      title: '8 · Shkëputjet',
       body: 'Rifresko ose ndërro aplikacione lirisht — vendi dhe pllakat e tua ruhen. Nëse radha e një lojtari të shkëputur pret 90 sekonda, partia mbyllet si e braktisur dhe ai renditet i fundit. Largimi nga një parti aktive vlen si dorëzim.',
     },
   ],
@@ -173,7 +181,7 @@ const FULL_TEXT: Record<
 > = {
   en: {
     intro:
-      'ILLYRIAN OKEY follows traditional Classic Okey (Düz Okey) for four players. This page documents the exact ruleset the server enforces, including the house decisions where real tables sometimes differ.',
+      'ILLYRIAN OKEY follows traditional Classic Okey (Düz Okey) for two, three or four players. This page documents the exact ruleset the server enforces, including the documented multi-table adaptation and the decisions where real tables sometimes differ.',
     tableHead: ['Situation', 'Each opponent loses'],
     scoreRows: [
       ['Ordinary win (runs and sets)', '2 points'],
@@ -183,12 +191,23 @@ const FULL_TEXT: Record<
       ['Drawn round (stock exhausted)', '0 points'],
     ],
     source:
-      'Rules verified against traditional published Okey rules (Pagat, Wikipedia, Lite Games). Optional table variations are intentionally left out so every match is unambiguous.',
+      'Rules verified against traditional published Okey rules (Pagat, Wikipedia, Lite Games, Beni Tanı). Pagat and Wikipedia note 2- and 3-player games are possible but leave distribution to the table; the coherent 14/15-hand adaptation above is therefore documented explicitly. Other optional variations are intentionally left out.',
     sections: [
       {
         title: 'The goal',
         body: [
-          'Four players share 106 physical tiles. Each round, be the first to arrange 14 tiles into valid runs, sets or seven pairs, then discard your 15th tile. The server validates every win independently — there is no declare button and no exposed melds during play.',
+          'Two to four players share 106 physical tiles. Each round, be the first to arrange 14 tiles into valid runs, sets or seven pairs, then discard your 15th tile. The server validates every win independently — there is no declare button and no exposed melds during play.',
+        ],
+      },
+      {
+        title: 'Tables for 2, 3 or 4 players',
+        bullets: [
+          'The host chooses the table size in the lobby: 2 Players, 3 Players or 4 Players. Four players is the traditional game; 2 and 3 players use ILLYRIAN OKEY’s documented adaptation below.',
+          'Same hand structure at every table size: the starting player receives 15 tiles, every other active player receives 14. Winning still means discarding your 15th tile with 14 valid tiles remaining.',
+          'The rest of the 106-tile deck becomes the stock: 48 tiles with 4 players, 62 with 3 players and 76 with 2 players. The indicator is removed before dealing in every case.',
+          'Turn order simply cycles through the active seats counterclockwise. With 3 players the order is A → B → C → A; with 2 players A → B → A. You always take the discard of the player immediately before you.',
+          'Scoring is identical: the winner’s score stays unchanged and each of the other active players loses the penalty (one opponent in a 2-player game, two in a 3-player game, three in a 4-player game). Ranking, timers, reconnection and rematch rules are the same.',
+          'Published sources agree that Okey is usually played by four but can be played by two or three; they do not standardise a single reduced-player distribution. This product deliberately keeps the classic 14/15-tile hand and adjusts only the stock and the turn cycle, rather than adopting unofficial variants such as 21-tile two-player deals.',
         ],
       },
       {
@@ -225,7 +244,7 @@ const FULL_TEXT: Record<
       {
         title: 'The deal and turns',
         bullets: [
-          'After shuffling, the starting player receives 15 tiles and the other three receive 14 each. 48 tiles remain face down in the stock; the indicator sits beside it.',
+          'After shuffling, the starting player receives 15 tiles and every other active player receives 14 each. The remaining tiles (48 with 4 players, 62 with 3, 76 with 2) stay face down in the stock; the indicator sits beside it.',
           'The starting player discards one tile without drawing. If their remaining 14 tiles are already valid, they win immediately.',
           'From then on, play moves counterclockwise. On your turn either draw the top tile of the stock, or take the most recent discard from the player before you, then discard one tile.',
           'You may take the discard even if the stock has tiles left. Only the latest discard is available; older discards are buried.',
@@ -307,7 +326,7 @@ const FULL_TEXT: Record<
       {
         title: 'Match settings & ending',
         bullets: [
-          'The host can configure, before the match starts: starting points (10–50, step 5), ordinary-win penalty (1–10), seven-pairs penalty (1–10), Okey-discard penalty (1–10), the match end condition, and a round limit (1–30).',
+          'The host configures the table in the lobby: number of players (2, 3 or 4), starting points (10–50, step 5), ordinary-win penalty (1–10), seven-pairs penalty (1–10), Okey-discard penalty (1–10), the match end condition, and a round limit (1–30). Changing rules resets everyone’s ready state so all players confirm the new setup.',
           'End conditions: reach zero (ends as soon as any player has 0 or fewer), after rounds (play the set number of rounds regardless of score), or either (whichever comes first).',
           'The match winner is the player with the highest score. Ties are broken by more rounds won, then by lower seat number as a deterministic final fallback.',
           'A drawn round counts toward the round limit but changes no scores. The starting player rotates one seat after every round.',
@@ -335,7 +354,7 @@ const FULL_TEXT: Record<
   },
   sq: {
     intro:
-      'ILLYRIAN OKEY ndjek Okey klasik tradicional (Düz Okey) për katër lojtarë. Kjo faqe përshkruan rregullat e sakta që zbaton serveri, përfshirë vendimet aty ku tavolinat reale ndryshojnë.',
+      'ILLYRIAN OKEY ndjek Okey klasik tradicional (Düz Okey) për dy, tre ose katër lojtarë. Kjo faqe përshkruan rregullat e sakta që zbaton serveri, përfshirë përshtatjen e dokumentuar për tavolina të ndryshme dhe vendimet aty ku tavolinat reale ndryshojnë.',
     tableHead: ['Situata', 'Humb çdo kundërshtar'],
     scoreRows: [
       ['Fitore e zakonshme (seri dhe grupe)', '2 pikë'],
@@ -345,12 +364,23 @@ const FULL_TEXT: Record<
       ['Raund i barazuar (pakoja mbaroi)', '0 pikë'],
     ],
     source:
-      'Rregullat janë verifikuar me burime tradicionale të Okey (Pagat, Wikipedia, Lite Games). Variacionet opsionale të tavolinave janë lënë jashtë qëllimisht që çdo ndeshje të jetë e qartë.',
+      'Rregullat janë verifikuar me burime tradicionale të Okey (Pagat, Wikipedia, Lite Games, Beni Tanı). Pagat dhe Wikipedia përmendin se loja me 2 dhe 3 lojtarë është e mundur, por e lënë ndarjen në diskrecionin e tavolinës; prandaj përshtatja koherente 14/15 pllaka dokumentohet shprehimisht më sipër. Variacionet e tjera opsionale janë lënë jashtë qëllimisht.',
     sections: [
       {
         title: 'Qëllimi',
         body: [
-          'Katër lojtarë ndajnë 106 pllaka fizike. Në çdo raund, bëhu i pari që rendit 14 pllaka në seri, grupe ose shtatë çifte të vlefshme dhe pastaj hidh pllakën e 15-të. Serveri verifikon çdo fitore në mënyrë të pavarur — nuk ka buton “shpallje” dhe as kombinime të hapura gjatë lojës.',
+          'Dy deri në katër lojtarë ndajnë 106 pllaka fizike. Në çdo raund, bëhu i pari që rendit 14 pllaka në seri, grupe ose shtatë çifte të vlefshme dhe pastaj hidh pllakën e 15-të. Serveri verifikon çdo fitore në mënyrë të pavarur — nuk ka buton “shpallje” dhe as kombinime të hapura gjatë lojës.',
+        ],
+      },
+      {
+        title: 'Tavolina me 2, 3 ose 4 lojtarë',
+        bullets: [
+          'Pritësi zgjedh madhësinë e tavolinës në dhomën e pritjes: 2 Lojtarë, 3 Lojtarë ose 4 Lojtarë. Katër lojtarë është loja tradicionale; 2 dhe 3 lojtarë përdorin përshtatjen e dokumentuar të ILLYRIAN OKEY më poshtë.',
+          'E njëjta strukturë dore në çdo tavolinë: lojtari fillestar merr 15 pllaka, çdo lojtar tjetër aktiv merr 14. Fitimi mbetet hedhja e pllakës së 15-të me 14 pllaka të vlefshme të mbetura.',
+          'Pjesa tjetër e 106 pllakave formon pakon: 48 pllaka me 4 lojtarë, 62 me 3 lojtarë dhe 76 me 2 lojtarë. Treguesi hiqet para ndarjes në çdo rast.',
+          'Radha qarkullon thjesht mes vendeve aktive kundër akrepave të orës. Me 3 lojtarë: A → B → C → A; me 2 lojtarë: A → B → A. Gjithmonë merr hedhjen e lojtarit menjëherë para teje.',
+          'Pikët janë të njëjta: pikët e fituesit nuk ndryshojnë dhe çdo lojtar tjetër aktiv humb gjobën (një kundërshtar me 2 lojtarë, dy me 3, tre me 4). Renditja, afatet, rilidhja dhe ndeshja e re janë të njëjta.',
+          'Burimet e botuara bien dakord që Okey luhet zakonisht me katër, por mund të luhet edhe me dy ose tre; ato nuk standardizojnë një ndarje të vetme për më pak lojtarë. Ky produkt mban qëllimisht dorën klasike 14/15 pllaka dhe përshtat vetëm pakon e radhën, në vend që të miratojë variante jozyrtare si ndarja me 21 pllaka për dy lojtarë.',
         ],
       },
       {
@@ -385,7 +415,7 @@ const FULL_TEXT: Record<
       {
         title: 'Ndarja dhe radha',
         bullets: [
-          'Pas përzierjes, lojtari i parë merr 15 pllaka dhe tre të tjerët nga 14. 48 pllaka mbeten face down në pako; treguesi qëndron pranë saj.',
+          'Pas përzierjes, lojtari i parë merr 15 pllaka dhe çdo lojtar tjetër aktiv merr nga 14. Pllakat e mbetura (48 me 4 lojtarë, 62 me 3, 76 me 2) mbeten face down në pako; treguesi qëndron pranë saj.',
           'Lojtari i parë hedh një pllakë pa tërhequr. Nëse 14 pllakat e mbetura janë tashmë të vlefshme, fiton menjëherë.',
           'Më pas loja ecën kundër akrepave të orës. Në radhën tënde ose tërhiq pllakën e sipërme të pakos, ose merr hedhjen më të fundit të lojtarit para teje, dhe pastaj hidh një pllakë.',
           'Mund ta marrësh hedhjen edhe kur pakoja ka pllaka. Vetëm hedhja më e fundit është në dispozicion; të vjetrat mbeten poshtë.',
@@ -465,7 +495,7 @@ const FULL_TEXT: Record<
       {
         title: 'Cilësimet e ndeshjes dhe mbarimi',
         bullets: [
-          'Pritësi mund të caktojë para fillimit: pikët fillestare (10–50, hap 5), gjobën e fitores së zakonshme (1–10), të shtatë çifteve (1–10), të hedhjes Okey (1–10), kushtin e mbarimit dhe kufirin e raundeve (1–30).',
+          'Pritësi konfiguron tavolinën në dhomën e pritjes: numrin e lojtarëve (2, 3 ose 4), pikët fillestare (10–50, hap 5), gjobën e fitores së zakonshme (1–10), të shtatë çifteve (1–10), të hedhjes Okey (1–10), kushtin e mbarimit dhe kufirin e raundeve (1–30). Ndryshimi i rregullave rivendos statusin “gati” që të gjithë ta konfirmojnë rregullimin e ri.',
           'Kushtet e mbarimit: në zero (mbaron sapo një lojtar ka 0 ose më pak), pas raundeve (luhen numri i caktuar i raundeve pavarësisht pikëve), ose të dyja (cila të ndodhë e para).',
           'Fituesi i ndeshjes është lojtari me pikët më të larta. Barazimet zgjidhen me më shumë raunde të fituara, pastaj me numrin më të vogël të vendit si rregull përfundimtar.',
           'Raundi i barazuar numërohet në kufirin e raundeve, por nuk ndryshon pikët. Lojtari fillestar rrotullohet një vend pas çdo raundi.',

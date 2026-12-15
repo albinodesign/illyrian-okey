@@ -1,14 +1,9 @@
-import type { CSSProperties } from 'react';
 import type { NumberTile, Tile, TileFace } from '../../engine/types';
 import { isWild } from '../../lib/ui';
+import { tileBoxStyle } from '../../lib/tileMetrics';
 import { EagleGlyph } from '../brand/Logo';
 
-export function tileBoxStyle(width: number): CSSProperties {
-  return {
-    '--tw': `${width}px`,
-    '--th': `${Math.round((width / 0.7) * 100) / 100}px`,
-  } as CSSProperties;
-}
+export { tileBoxStyle };
 
 function WildStar() {
   return (

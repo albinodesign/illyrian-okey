@@ -181,6 +181,7 @@ describe('winning, scoring, round progression and match completion', () => {
 
     // Host configures a short sharp match: 10 points, 10-point ordinary win.
     const customSettings: MatchSettings = {
+      playerCount: 4,
       startingPoints: 10,
       normalWinPenalty: 10,
       sevenPairsPenalty: 10,

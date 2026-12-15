@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Check,
@@ -10,7 +10,6 @@ import {
   Crown,
   Link2,
   LogOut,
-  MessageCircle,
   MoreHorizontal,
   Pencil,
   Share2,
@@ -33,15 +32,8 @@ import { inviteUrlFor, shareInvite } from '../../lib/ui';
 import { gameSocket, newActionId } from '../../lib/socket';
 import { errorMessageKey } from '../../lib/i18n';
 import { validateDisplayName } from '../../lib/preferences';
-import { LobbyChat } from './LobbyChat';
 
-export function WaitingRoom({
-  view,
-  onLeave,
-}: {
-  view: RoomView;
-  onLeave: () => Promise<boolean>;
-}) {
+export function WaitingRoom({ view, onLeave }: { view: RoomView; onLeave: () => Promise<boolean> }) {
   const { t, toast, playSound, haptic, profile, updateProfile, connection } = useApp();
   const { copied, copy } = useCopy();
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -58,44 +50,20 @@ export function WaitingRoom({
   const [readyBusy, setReadyBusy] = useState(false);
   const [starting, setStarting] = useState(false);
   const [menuBusy, setMenuBusy] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [unread, setUnread] = useState(0);
-  const lastChatIdRef = useRef<string | null>(null);
 
+  const playerCount = view.settings.playerCount;
   const me = view.players.find((p) => p.seat === view.youSeat);
   const host = view.players.find((p) => p.isHost) ?? view.players[0]!;
   const isHost = view.hostSeat === view.youSeat;
   const present = view.players.length;
-  const canStart =
-    present === 4 && view.players.every((p) => p.ready && p.connected) && connection !== 'offline';
+  const full = present === playerCount;
+  const canStart = full && view.players.every((p) => p.ready && p.connected) && connection !== 'offline';
+
+  // The host may not reduce the player count below the highest occupied seat.
+  const minPlayerCount = Math.max(1, ...view.players.map((p) => p.seat + 1));
 
   const code = view.code;
   const link = inviteUrlFor(code);
-
-  useEffect(() => {
-    const lastId = view.chat[view.chat.length - 1]?.id ?? null;
-    if (lastChatIdRef.current === null) {
-      lastChatIdRef.current = lastId;
-      return;
-    }
-    if (lastId === lastChatIdRef.current) return;
-    const previousIndex = view.chat.findIndex((m) => m.id === lastChatIdRef.current);
-    const fresh = previousIndex === -1 ? view.chat.slice(-1) : view.chat.slice(previousIndex + 1);
-    lastChatIdRef.current = lastId;
-    if (chatOpen) return;
-    const incoming = fresh.filter((m) => m.kind !== 'system' && m.seat !== view.youSeat);
-    if (incoming.length > 0) {
-      setUnread((n) => n + incoming.length);
-      playSound(incoming.some((m) => m.kind === 'quick') ? 'quick' : 'message');
-    }
-  }, [view.chat, view.youSeat, chatOpen, playSound]);
-
-  useEffect(() => {
-    if (!seatMenu) return;
-    const fresh = view.players.find((p) => p.seat === seatMenu.seat) ?? null;
-    if (!fresh) setSeatMenu(null);
-    else if (fresh !== seatMenu) setSeatMenu(fresh);
-  }, [view, seatMenu]);
 
   const doCopyCode = async () => {
     const ok = await copy('code', code);
@@ -145,8 +113,7 @@ export function WaitingRoom({
     const res = await gameSocket.request('room:start', { actionId: newActionId() });
     if (!res.ok) {
       setStarting(false);
-      const message = t(errorMessageKey(res.error.code));
-      toast(message, 'error');
+      toast(t(errorMessageKey(res.error.code)), 'error');
       playSound('error');
     }
   };
@@ -196,11 +163,8 @@ export function WaitingRoom({
     const res = await gameSocket.request('room:transferHost', { seat: confirmHost.seat });
     setMenuBusy(false);
     setConfirmHost(null);
-    if (res.ok) {
-      toast(t('lobby.makeHost') + ' ✓', 'success');
-    } else {
-      toast(t(errorMessageKey(res.error.code)), 'error');
-    }
+    if (res.ok) toast(t('lobby.hostChanged'), 'success');
+    else toast(t(errorMessageKey(res.error.code)), 'error');
   };
 
   const removePlayer = async () => {
@@ -224,20 +188,20 @@ export function WaitingRoom({
 
   let hint: string;
   let hintOk = false;
-  if (present < 4) {
-    hint = t('lobby.hintPlayers', { n: present });
+  if (!full) {
+    hint = t('lobby.hintPlayers', { n: present, total: playerCount });
   } else {
     const offline = view.players.find((p) => !p.connected);
     const notReady = view.players.find((p) => !p.ready);
     if (offline) hint = t('lobby.hintOffline', { name: offline.name });
     else if (notReady) hint = t('lobby.hintNotReady', { name: notReady.name });
     else if (isHost) {
-      hint = t('lobby.hintAllReady');
+      hint = t('lobby.hintAllReady', { n: playerCount });
       hintOk = true;
     } else hint = t('lobby.hintNotHost', { name: host.name });
   }
 
-  const seats = [0, 1, 2, 3] as const;
+  const seats = Array.from({ length: playerCount }, (_, index) => index);
 
   return (
     <main className="screen screen-scroll">
@@ -249,51 +213,19 @@ export function WaitingRoom({
       />
 
       <div className="container-app relative z-10 mx-auto flex min-h-[100dvh] max-w-[480px] flex-col pb-[max(14px,var(--safe-bottom))] pt-[max(8px,var(--safe-top))]">
-        {/* Header */}
         <header className="flex h-[50px] items-center justify-between">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={t('lobby.leave')}
-            onClick={() => setLeaveOpen(true)}
-          >
+          <button type="button" className="icon-btn" aria-label={t('lobby.leave')} onClick={() => setLeaveOpen(true)}>
             <LogOut size={18} />
           </button>
           <div className="text-center">
-            <div className="text-[9px] font-bold uppercase tracking-[0.24em] text-[#c9a45c]">
-              {t('lobby.waiting')}
-            </div>
+            <div className="text-[9px] font-bold uppercase tracking-[0.24em] text-[#c9a45c]">{t('lobby.waiting')}</div>
             <div className="mt-0.5 text-[12px] font-extrabold tracking-[0.08em] text-[#f4ead9]">{code}</div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              className="icon-btn relative"
-              aria-label={chatOpen ? t('game.closeChat') : t('game.openChat')}
-              onClick={() => {
-                setUnread(0);
-                setChatOpen(true);
-              }}
-            >
-              <MessageCircle size={17} />
-              {unread > 0 && (
-                <span className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full border border-[#4a1016] bg-[#d0202e] px-1 text-[9px] font-extrabold text-white">
-                  {unread > 9 ? '9+' : unread}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={t('lobby.share')}
-              onClick={doShare}
-            >
-              <Share2 size={17} />
-            </button>
-          </div>
+          <button type="button" className="icon-btn" aria-label={t('common.share')} onClick={doShare}>
+            <Share2 size={17} />
+          </button>
         </header>
 
-        {/* Invite panel */}
         <motion.section
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -317,32 +249,37 @@ export function WaitingRoom({
             </div>
             <div className="mt-1 flex shrink-0 flex-col items-end">
               <span className="text-[10px] font-semibold text-[#8f8578]">
-                {t('lobby.playersCount', { n: present })}
+                {t('lobby.playersCount', { n: present, total: playerCount })}
               </span>
               <div className="mt-1.5 flex gap-1">
-                {view.players.map((p) => (
-                  <span
-                    key={p.seat}
-                    className={`h-2 w-2 rounded-full ${p.connected ? 'bg-[#6fbf8f]' : 'bg-[#c9a45c]/40'}`}
-                  />
-                ))}
+                {seats.map((seat) => {
+                  const p = view.players.find((pl) => pl.seat === seat);
+                  return (
+                    <span
+                      key={seat}
+                      className={`h-2 w-2 rounded-full ${
+                        p ? (p.connected ? 'bg-[#6fbf8f]' : 'bg-[#c9a45c]/50') : 'bg-white/10'
+                      }`}
+                    />
+                  );
+                })}
               </div>
             </div>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <button type="button" className="btn btn-secondary btn-sm !h-[38px] !text-[12px] whitespace-nowrap" onClick={doCopyLink}>
+            <button type="button" className="btn btn-secondary btn-sm !h-[38px] whitespace-nowrap !text-[12px]" onClick={doCopyLink}>
               {copied === 'link' ? <Check size={14} /> : <Link2 size={14} />}
               {copied === 'link' ? t('common.copied') : t('lobby.copyLink')}
             </button>
-            <button type="button" className="btn btn-gold btn-sm !h-[38px] !text-[12px] whitespace-nowrap" onClick={doShare}>
+            <button type="button" className="btn btn-gold btn-sm !h-[38px] whitespace-nowrap !text-[12px]" onClick={doShare}>
               <Share2 size={14} />
               {t('lobby.share')}
             </button>
           </div>
         </motion.section>
 
-        {/* Seats */}
-        <section className="mt-3 grid grid-cols-2 gap-2.5" aria-label={t('lobby.waiting')}>
+        {/* Seats adapt to the configured player count: 2, 3 or 4 */}
+        <section className="lobby-seats mt-3" data-count={playerCount} aria-label={t('lobby.waiting')}>
           {seats.map((seat) => {
             const player = view.players.find((p) => p.seat === seat) ?? null;
             if (!player) {
@@ -389,7 +326,7 @@ export function WaitingRoom({
                     <Pencil size={13} />
                   </button>
                 )}
-                <Avatar avatarId={player.avatarId} size={54} />
+                <Avatar avatarId={player.avatarId} size={playerCount === 3 ? 46 : 54} />
                 <div className="flex max-w-full items-center gap-1.5">
                   <span className="seat-name">{player.name}</span>
                   {mine && (
@@ -423,7 +360,6 @@ export function WaitingRoom({
           })}
         </section>
 
-        {/* Rules summary */}
         <button
           type="button"
           onClick={() => setRulesOpen(true)}
@@ -437,13 +373,12 @@ export function WaitingRoom({
               {t('lobby.rulesTitle')}
             </span>
             <span className="mt-0.5 block truncate text-[13px] font-bold text-[#f4ead9]">
-              {summarizeRules(view.settings, t)}
+              {t('lobby.playersSuffix', { n: playerCount })} · {summarizeRules(view.settings, t)}
             </span>
           </span>
           <ChevronRight size={16} className="shrink-0 text-[#c9a45c]" />
         </button>
 
-        {/* Bottom actions */}
         <div className="mt-auto pt-4">
           <p
             className={`mb-2.5 flex min-h-[18px] items-center justify-center gap-1.5 text-center text-[11.5px] font-semibold ${
@@ -497,17 +432,16 @@ export function WaitingRoom({
         </div>
       </div>
 
-      {/* Rules sheet */}
       <RulesEditorSheet
         open={rulesOpen}
         onClose={() => setRulesOpen(false)}
         settings={view.settings}
         readOnly={!isHost}
         onSave={isHost ? saveRules : undefined}
+        minPlayerCount={minPlayerCount}
         title={t('lobby.rulesTitle')}
       />
 
-      {/* Seat actions */}
       <Sheet
         open={Boolean(seatMenu)}
         onClose={() => setSeatMenu(null)}
@@ -515,9 +449,7 @@ export function WaitingRoom({
           <div className="flex items-center gap-3">
             {seatMenu && <Avatar avatarId={seatMenu.avatarId} size={38} />}
             <div>
-              <div className="font-display text-[25px] font-semibold leading-none text-[#f4ead9]">
-                {seatMenu?.name}
-              </div>
+              <div className="font-display text-[25px] font-semibold leading-none text-[#f4ead9]">{seatMenu?.name}</div>
               <div className="mt-1 text-[9.5px] font-bold uppercase tracking-[0.16em] text-[#c9a45c]">
                 {t('lobby.seatMenu')}
               </div>
@@ -557,7 +489,6 @@ export function WaitingRoom({
         )}
       </Sheet>
 
-      {/* Profile sheet */}
       <Sheet open={profileOpen} onClose={() => setProfileOpen(false)} title={t('profile.title')}>
         <ProfileFields
           name={draftName}
@@ -573,12 +504,7 @@ export function WaitingRoom({
           nameError={profileError}
           disabled={profileSaving}
         />
-        <button
-          type="button"
-          className="btn btn-gold mt-5 w-full"
-          onClick={saveProfile}
-          disabled={profileSaving}
-        >
+        <button type="button" className="btn btn-gold mt-5 w-full" onClick={saveProfile} disabled={profileSaving}>
           {profileSaving ? t('common.saving') : t('common.save')}
         </button>
       </Sheet>
@@ -614,14 +540,6 @@ export function WaitingRoom({
         onConfirm={confirmLeave}
         onCancel={() => setLeaveOpen(false)}
       />
-      <LobbyChat
-        open={chatOpen}
-        onClose={() => setChatOpen(false)}
-        chat={view.chat}
-        youSeat={view.youSeat}
-        players={view.players}
-      />
     </main>
   );
 }
-

@@ -14,13 +14,13 @@ This document describes the threat model, implemented controls, how they are ver
 | Rigged shuffling | Server Fisher–Yates with `crypto.randomInt`; deck/indicator/deal never computed on client. |
 | Session hijacking / tampering | Opaque random UUID guest ID inside HMAC-SHA256 signed token (`timingSafeEqual`), `HttpOnly`, `SameSite=Lax`, `Path=/`, 180-day expiry, `Secure` under TLS (`COOKIE_SECURE=auto`/`true`). |
 | Cross-site WebSocket hijacking / CSRF | Same-origin checks: `Origin` host must equal request `Host`/`x-forwarded-host` (or `ALLOWED_ORIGINS`). Browsers cannot read responses cross-origin; no state-changing non-GET REST endpoints exist. `SameSite=Lax` cookie. |
-| Chat/reaction spam, flooding actions | Token buckets per guest: chat 5 burst (~0.8/s refill), quick chat 5, reactions 4 (~0.5/s), room create/join 12 (~0.15/s), socket events 50 burst / 8 per second; API limiters per IP. |
+| Flooding events / room churn | Token buckets per guest: room create/join 12 burst (~0.15/s refill), all socket events 50 burst / 8 per second; per-IP API/session limiters. Chat and reactions are not part of the product. |
 | Malformed / oversized payloads | Zod schemas at socket boundary, explicit type/length checks in `server/text.ts`, Socket.IO `maxHttpBufferSize = 16 kB`, connection/event timeouts, ack error codes. |
-| XSS via names/chat | Names and chat are normalized (Unicode NFC, control/bidi override chars stripped, length limits) and rendered as React text nodes; no `dangerouslySetInnerHTML`. HTML/script payloads are stored and shown inertly. |
+| XSS via names/profile | Display names are normalized (Unicode NFC, control/bidi override chars stripped, 2–16 code points) and rendered as React text nodes; no `dangerouslySetInnerHTML`. HTML/script payloads are shown inertly. |
 | Clickjacking / MIME sniffing | `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy` disabling camera/mic/geolocation/payment, `Cross-Origin-Opener-Policy: same-origin`. |
 | Sensitive data in offline/PWA caches | Service worker only caches static assets and a generic `/offline` page. `/api/*`, `/socket.io/*` and navigation HTML are never stored; guest identity lives in an HttpOnly cookie (not accessible to JS). |
 | Info leaks in logs / debug endpoints | No debug endpoints; logs contain room codes and error text, not hands or stock. `/api/health` exposes only uptime/counters; `/api/stats` only aggregates. |
-| Denial of service via connection/room churn | Idle room sweep, lobby seat expiry, connection timeouts, bounded chat history (60), bounded action cache (300/room), bounded reaction buffer client-side, per-IP API/session limiters. |
+| Denial of service via connection/room churn | Idle room sweep, lobby seat expiry, connection timeouts, bounded action cache (300/room), per-IP API/session limiters. |
 | Rule disputes / “client said I won” | Winning validation is fully server-side and exact; client has no declare-win command. |
 
 ## 2. Session & guest identity
@@ -39,11 +39,10 @@ This document describes the threat model, implemented controls, how they are ver
 | create / join lobby | Any guest not currently in an active match | Existing lobby/finished membership auto-leaves; active match → `ALREADY_IN_MATCH`; phase/full/name checks. |
 | `room:sync` | Seated member | Returns only their own serialized view; otherwise `null`. |
 | setReady / updateProfile | Seated member in `lobby` | Phase check; name uniqueness (case-insensitive); avatar range. |
-| updateSettings / start / removePlayer / transferHost | Host (transfer/remove rules vary) | `hostSeat === player.seat`; phase checks; settings range validation; cannot remove self/empty seat; transfer target must be present and connected. |
+| updateSettings / start / removePlayer / transferHost | Host (transfer/remove rules vary) | `hostSeat === player.seat`; phase checks; settings range validation including `playerCount ∈ {2,3,4}`; lowering player count below an occupied seat rejected (`SEATS_OCCUPIED`); cannot remove self/empty seat; transfer target must be present, connected and within the active seats. |
 | nextRound | Host in `active` round-over with match not over | Phase/result checks. |
 | playAgain | Host in `finished` | Resets scores/ready flags, reopens lobby. |
 | draw / takeDiscard / discard / pass | Seated player, active round, current turn | Engine validates phase, turn, stock, top-discard ownership (`bySeat === previous`), tile ownership, locked discard; pass only when stock empty. |
-| chat / quick / reactions | Seated member (any room phase) | Rate limits, text normalization/limits, enum whitelists for quick IDs and emoji, nonce regex. |
 | leave active match | Seated member | Treated as forfeit: abandoned match recorded, seat removed. Lobby/finished leave just frees the seat. |
 
 ## 4. Anti-cheat / fair play
@@ -58,10 +57,9 @@ This document describes the threat model, implemented controls, how they are ver
 ## 5. Input validation & text handling
 
 - Display names: Unicode NFC, control/zero-width/bidi-override characters removed, whitespace collapsed, 2–16 code points, must contain a letter or number; uniqueness per room case-insensitively.
-- Chat: NFC, control chars stripped, whitespace collapsed, 1–200 code points, single line.
-- Avatars: integer 0–7 (`AVATAR_COUNT`), quick IDs and reaction emoji whitelisted by enums/arrays.
-- Settings: integer range/step checks in shared `validateMatchSettings` (server re-validates even though UI steppers constrain).
-- Tile IDs / action IDs / nonces: length and character-regex validated by Zod before reaching the manager.
+- Avatars: integer 0–7 (`AVATAR_COUNT`).
+- Settings: integer range/step checks, end-condition enum and `playerCount ∈ {2,3,4}` in shared `validateMatchSettings` (server re-validates even though UI steppers constrain).
+- Tile IDs / action IDs: length and character-regex validated by Zod before reaching the manager.
 - Unknown JSON fields are stripped by Zod objects; client-supplied `seat`, `phase`, `tile` or score fields are ignored.
 
 ## 6. Evidence in automated tests
@@ -75,16 +73,16 @@ This document describes the threat model, implemented controls, how they are ver
 - Full 4-client payload scan: no `hands`, `stock`, `guestId`, `socketIds`, `deck`, `actionCache` keys, and none of another seat’s 14–15 physical tile IDs anywhere in a recipient’s state. Other clients never receive a drawn tile ID (even when hand count changes).
 - Duplicate start/discard/next-round action IDs return identical acks without a second mutation (version stays unchanged).
 - Locked taken discard rejected with `TAKEN_DISCARD_LOCKED`; out-of-turn/wrong-phase/tile-not-in-hand rejected.
-- Chat burst: 5 succeed, subsequent ones returned `RATE_LIMITED`; empty/overlong chat rejected.
-- Independent rooms isolated: chat and state from room A never appear in room B payloads.
-- E2E: hostile HTML in names/messages is rendered inertly; UI-level authorization hides host controls.
+- Independent rooms isolated: state changes in room A never reach or mutate room B payloads.
+- Multi-table tests: 2- and 3-player capacity, ready checks, starting conditions, deal, turn rotation, scoring/ranking and privacy are validated server-side; a fourth client is rejected on 2/3-player tables, and shrinking a lobby below occupied seats is rejected.
+- E2E: UI-level authorization hides host controls; 2/3/4-player layouts never expose other seats' hands.
 
 ## 7. Residual risks & operational guidance
 
 - **Single-node trust boundary:** rate limits and session presence are in-process; a determined distributed attacker can exhaust resources at the network layer. Put the service behind a TLS reverse proxy with connection/request limits and monitor `/api/health`.
 - **Guest sessions are bearer cookies:** anyone with a copy of a session cookie can resume that guest’s seat. Cookies are HttpOnly/SameSite/Secure; device sharing is the user’s responsibility. There are no accounts or recovery.
 - **No recovery across cleared cookies/browsers:** clearing site data loses the guest session; the player can rejoin a lobby only if a seat is free, or a new match. Host transfer/forfeit timeouts keep tables from stalling.
-- **Chat/social content:** plain text only, no moderation or reporting tools (private friend tables). Offensive names can be changed by the player or removed by the host in lobby.
+- **Player names:** private friend tables have no moderation service; a player can change their own name in the lobby and the host can remove disruptive players before the match starts.
 - **CSP:** a `frame-ancestors 'none'` policy is set, but a strict script-src CSP is not enabled because Next.js App Router inlines hydration scripts and would require nonce plumbing. React escaping, absent `dangerouslySetInnerHTML` and no third-party scripts reduce XSS exposure. If a full CSP is required, implement per-request nonces in the custom server and Next middleware.
 - **Persistence:** SQLite file contains room snapshots including players’ hands and guest IDs; protect the volume with OS permissions and backups. It is not encrypted at rest by the app.
 - **Test deck hook:** if `ILLYRIAN_TEST_DECK_FILE` is accidentally set in production, deals become deterministic. It is documented as test-only, not present in `.env.example` defaults, and should be blocked by deployment policy.

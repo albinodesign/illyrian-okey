@@ -3,9 +3,13 @@
  * The defaults are the documented "Classic 20" ruleset of ILLYRIAN OKEY.
  */
 
+import { isPlayerCount, type PlayerCount } from '../engine/types';
+
 export type EndCondition = 'score-zero' | 'rounds' | 'either';
 
 export interface MatchSettings {
+  /** Number of active players at this table: 2, 3 or 4. Classic: 4. */
+  playerCount: PlayerCount;
   /** Everyone starts with this many points. Classic: 20. */
   startingPoints: number;
   /** Points deducted from every opponent on an ordinary win. Classic: 2. */
@@ -21,6 +25,7 @@ export interface MatchSettings {
 }
 
 export const DEFAULT_MATCH_SETTINGS: MatchSettings = {
+  playerCount: 4,
   startingPoints: 20,
   normalWinPenalty: 2,
   sevenPairsPenalty: 4,
@@ -61,6 +66,10 @@ export function validateMatchSettings(input: unknown): SettingsValidation {
     return { ok: false, errors: ['Settings must be an object.'] };
   }
   const raw = input as Record<string, unknown>;
+  const playerCount = raw.playerCount === undefined ? 4 : raw.playerCount;
+  if (!isPlayerCount(playerCount)) {
+    errors.push('playerCount must be 2, 3 or 4.');
+  }
   const startingPoints = checkInt(
     errors,
     'startingPoints',
@@ -105,6 +114,7 @@ export function validateMatchSettings(input: unknown): SettingsValidation {
   return {
     ok: true,
     value: {
+      playerCount: playerCount as PlayerCount,
       startingPoints: startingPoints!,
       normalWinPenalty: normalWinPenalty!,
       sevenPairsPenalty: sevenPairsPenalty!,
@@ -117,6 +127,7 @@ export function validateMatchSettings(input: unknown): SettingsValidation {
 
 export function settingsEqual(a: MatchSettings, b: MatchSettings): boolean {
   return (
+    a.playerCount === b.playerCount &&
     a.startingPoints === b.startingPoints &&
     a.normalWinPenalty === b.normalWinPenalty &&
     a.sevenPairsPenalty === b.sevenPairsPenalty &&

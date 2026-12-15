@@ -67,15 +67,6 @@ const updateProfileSchema = z.object({ name: z.unknown(), avatarId: z.unknown() 
 const updateSettingsSchema = z.object({ settings: z.unknown() });
 const seatPayloadSchema = z.object({ seat: seatSchema });
 const discardSchema = z.object({ actionId: actionIdSchema, tileId: z.string().min(1).max(60) });
-const chatSendSchema = z.object({ text: z.string().max(4000), actionId: actionIdSchema });
-const quickChatSchema = z.object({
-  quickId: z.enum(['good-luck', 'bravo', 'lets-play', 'one-more-round', 'wait', 'gg']),
-  actionId: actionIdSchema,
-});
-const reactionSchema = z.object({
-  emoji: z.enum(['👏', '🔥', '😂', '😮', '🍀', '❤️']),
-  nonce: z.string().regex(/^[A-Za-z0-9_-]{4,32}$/),
-});
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -135,9 +126,6 @@ export function createCore(options: CoreOptions = {}): CoreApp {
 
   // ---- Rate limiters ----
   const eventLimiter = new RateLimiter(50, 8); // burst 50, refill 8/s
-  const chatLimiter = new RateLimiter(5, 0.8); // ~1 chat per 1.25s sustained, burst 5
-  const quickLimiter = new RateLimiter(5, 0.8);
-  const reactionLimiter = new RateLimiter(4, 0.5);
   const roomActionLimiter = new RateLimiter(12, 0.15);
   const sessionLimiter = new RateLimiter(120, 2);
   const apiLimiter = new RateLimiter(240, 8);
@@ -185,17 +173,6 @@ export function createCore(options: CoreOptions = {}): CoreApp {
         for (const socketId of sockets) {
           const sock = io.sockets.sockets.get(socketId) as GameSocket | undefined;
           if (sock) sock.emit('room:kicked', { code, reason, seat });
-        }
-      },
-      broadcastReaction(room, event) {
-        for (const player of room.players) {
-          if (!player) continue;
-          const sockets = guestSockets.get(player.guestId);
-          if (!sockets) continue;
-          for (const socketId of sockets) {
-            const sock = io.sockets.sockets.get(socketId) as GameSocket | undefined;
-            if (sock) sock.emit('room:reaction', event);
-          }
         }
       },
       statsChanged() {
@@ -532,31 +509,6 @@ export function createCore(options: CoreOptions = {}): CoreApp {
       'game:pass',
       onEvent(socket, guestId, actionPayloadSchema, (input, ack) => {
         ack(manager.pass(guestId, input.actionId));
-      }),
-    );
-
-    // ---- Social ----
-    socket.on(
-      'chat:send',
-      onEvent(socket, guestId, chatSendSchema, (input, ack) => {
-        if (!chatLimiter.consume(guestId)) return ack(RATE_LIMITED);
-        ack(manager.sendChat(guestId, input.text, input.actionId));
-      }),
-    );
-
-    socket.on(
-      'chat:quick',
-      onEvent(socket, guestId, quickChatSchema, (input, ack) => {
-        if (!quickLimiter.consume(guestId)) return ack(RATE_LIMITED);
-        ack(manager.sendQuick(guestId, input.quickId, input.actionId));
-      }),
-    );
-
-    socket.on(
-      'reaction:send',
-      onEvent(socket, guestId, reactionSchema, (input, ack) => {
-        if (!reactionLimiter.consume(guestId)) return ack(RATE_LIMITED);
-        ack(manager.sendReaction(guestId, input.emoji, input.nonce));
       }),
     );
 

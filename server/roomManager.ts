@@ -19,38 +19,31 @@ import {
 import { buildTileSet } from '../src/engine/tiles';
 import {
   GameRuleError,
+  activeSeats,
+  isPlayerCount,
   nextSeat,
-  SEAT_COUNT,
+  type PlayerCount,
   type RoundState,
   type Seat,
   type Tile,
   type WinInfo,
 } from '../src/engine/types';
 import {
-  CHAT_HISTORY_LIMIT,
   ERROR_MESSAGES,
-  MAX_PLAYERS,
-  QUICK_CHAT_IDS,
-  REACTION_EMOJIS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_PREFIX,
   isRoomCode,
   normalizeRoomCode,
   type AckResult,
-  type ChatMessage,
   type LastMove,
   type MatchView,
   type OnlineStats,
   type PublicPlayer,
-  type QuickChatId,
-  type ReactionEmoji,
-  type ReactionEvent,
   type RoomPhase,
   type RoomSummary,
   type RoomView,
   type RoundOutcome,
   type RoundView,
-  type SystemChatEvent,
 } from '../src/shared/protocol';
 import {
   DEFAULT_MATCH_SETTINGS,
@@ -58,7 +51,7 @@ import {
   type MatchSettings,
 } from '../src/shared/settings';
 import type { MatchRecord, PersistedRoom, RoomStore } from './persistence';
-import { namesEqual, normalizeAvatarId, normalizeChatText, normalizeName } from './text';
+import { namesEqual, normalizeAvatarId, normalizeName } from './text';
 
 // ---------------------------------------------------------------------------
 // Public server-internal types (never serialized directly to clients)
@@ -97,7 +90,6 @@ export interface InternalRoom {
   lastRound: RoundOutcome | null;
   history: RoundOutcome[];
   matchResult: MatchResult | null;
-  chat: ChatMessage[];
   version: number;
   lastMove: LastMove | null;
   moveSeq: number;
@@ -113,7 +105,6 @@ export interface RoomManagerHooks {
     reason: 'removed' | 'room-closed',
     seat?: Seat,
   ): void;
-  broadcastReaction(room: InternalRoom, event: ReactionEvent): void;
   statsChanged(): void;
 }
 
@@ -121,6 +112,7 @@ export interface DeckSourceContext {
   code: string;
   roundNumber: number;
   starterSeat: Seat;
+  playerCount: PlayerCount;
   roundsPlayed: number;
 }
 
@@ -256,26 +248,38 @@ export class RoomManager {
       const data = raw.room as InternalRoom;
       const validPhases: RoomPhase[] = ['lobby', 'active', 'finished'];
       if (!data || !validPhases.includes(data.phase)) return null;
-      if (!Array.isArray(data.players) || data.players.length !== SEAT_COUNT) return null;
-      const players = data.players.map((p) =>
-        p ? { ...p, connected: false, ready: Boolean(p.ready) } : null,
+      if (!Array.isArray(data.players) || data.players.length !== 4) return null;
+      const rawSettings = data.settings as Partial<MatchSettings> | undefined;
+      const playerCount: PlayerCount = isPlayerCount(rawSettings?.playerCount) ? rawSettings.playerCount : 4;
+      const settings: MatchSettings = { ...DEFAULT_MATCH_SETTINGS, ...(rawSettings ?? {}), playerCount };
+      const players = data.players.map((p, seat) =>
+        p && seat < playerCount ? { ...p, connected: false, ready: Boolean(p.ready) } : null,
       );
+      const fixedScores = (values: unknown, fill: number): number[] =>
+        Array.from({ length: playerCount }, (_, i) => {
+          const v = Array.isArray(values) ? values[i] : undefined;
+          return typeof v === 'number' && Number.isFinite(v) ? v : fill;
+        });
+      const rawRound = data.round ?? null;
+      const round =
+        rawRound && Array.isArray(rawRound.hands) && rawRound.hands.length === playerCount
+          ? { ...rawRound, playerCount }
+          : null;
       const room: InternalRoom = {
         code: data.code,
         createdAt: data.createdAt,
         lastActivityAt: data.lastActivityAt,
         phase: data.phase,
         hostSeat: data.hostSeat,
-        settings: data.settings,
+        settings,
         players,
-        scores: data.scores,
-        roundWins: data.roundWins,
+        scores: fixedScores(data.scores, settings.startingPoints),
+        roundWins: fixedScores(data.roundWins, 0),
         roundsPlayed: data.roundsPlayed,
-        round: data.round ?? null,
+        round,
         lastRound: data.lastRound ?? null,
         history: Array.isArray(data.history) ? data.history : [],
         matchResult: data.matchResult ?? null,
-        chat: Array.isArray(data.chat) ? data.chat.slice(-CHAT_HISTORY_LIMIT) : [],
         version: data.version ?? 1,
         lastMove: data.lastMove ?? null,
         moveSeq: data.moveSeq ?? 0,
@@ -283,6 +287,11 @@ export class RoomManager {
         actionCache: new Map(),
       };
       if (!room.players.some(Boolean)) return null;
+      if (room.hostSeat >= playerCount || !room.players[room.hostSeat]) {
+        const next = room.players.findIndex(Boolean);
+        if (next === -1) return null;
+        room.hostSeat = next as Seat;
+      }
       if (!room.players[room.hostSeat]) {
         const next = room.players.findIndex(Boolean);
         if (next === -1) return null;
@@ -347,27 +356,6 @@ export class RoomManager {
   private commit(room: InternalRoom): void {
     this.persist(room);
     this.hooks.broadcastRoom(room);
-  }
-
-  private pushSystem(room: InternalRoom, event: SystemChatEvent): void {
-    let enriched: SystemChatEvent;
-    if (event.type === 'match-started') {
-      enriched = event;
-    } else {
-      const name = event.name ?? room.players[event.seat]?.name;
-      enriched = name ? { ...event, name } : event;
-    }
-    room.chat.push({ id: newId('s'), kind: 'system', event: enriched, at: this.now() });
-    if (room.chat.length > CHAT_HISTORY_LIMIT) {
-      room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
-    }
-  }
-
-  private pushChat(room: InternalRoom, message: ChatMessage): void {
-    room.chat.push(message);
-    if (room.chat.length > CHAT_HISTORY_LIMIT) {
-      room.chat.splice(0, room.chat.length - CHAT_HISTORY_LIMIT);
-    }
   }
 
   private findEntry(guestId: string): { room: InternalRoom; player: InternalPlayer } | null {
@@ -464,8 +452,9 @@ export class RoomManager {
   }
 
   private pickNextConnected(room: InternalRoom, fromSeat: Seat): Seat | null {
-    for (let offset = 1; offset < SEAT_COUNT; offset++) {
-      const seat = ((fromSeat + offset) % SEAT_COUNT) as Seat;
+    const n = room.settings.playerCount;
+    for (let offset = 1; offset < n; offset++) {
+      const seat = ((fromSeat + offset) % n) as Seat;
       const player = room.players[seat];
       if (player && player.connected) return seat;
     }
@@ -473,8 +462,9 @@ export class RoomManager {
   }
 
   private pickNextPresent(room: InternalRoom, fromSeat: Seat): Seat | null {
-    for (let offset = 1; offset < SEAT_COUNT; offset++) {
-      const seat = ((fromSeat + offset) % SEAT_COUNT) as Seat;
+    const n = room.settings.playerCount;
+    for (let offset = 1; offset < n; offset++) {
+      const seat = ((fromSeat + offset) % n) as Seat;
       if (room.players[seat]) return seat;
     }
     return null;
@@ -507,7 +497,6 @@ export class RoomManager {
     const next = this.pickNextConnected(room, room.hostSeat);
     if (next === null || next === room.hostSeat) return;
     room.hostSeat = next;
-    this.pushSystem(room, { type: 'host-changed', seat: next });
     this.touch(room);
     this.commit(room);
   }
@@ -522,10 +511,7 @@ export class RoomManager {
       if (this.closed || this.rooms.get(room.code) !== room || room.phase !== 'lobby') return;
       const current = room.players[seat];
       if (!current || current.connected) return;
-      this.removeSeatInternal(room, seat, {
-        systemEvent: { type: 'left', seat },
-        kickReason: 'room-closed',
-      });
+      this.removeSeatInternal(room, seat, { kickReason: 'room-closed' });
     }, this.lobbySeatGraceMs);
     timer.unref?.();
     room.timers.lobbyRemoval.set(seat, timer);
@@ -595,7 +581,6 @@ export class RoomManager {
       }),
     );
     room.phase = 'finished';
-    this.pushSystem(room, { type: 'match-abandoned', seat: forfeitedSeat });
     this.recordMatch(room);
     this.scheduleHostTransferIfNeeded(room);
     this.touch(room);
@@ -642,7 +627,6 @@ export class RoomManager {
     player.connected = true;
     this.cancelLobbyRemoval(room, player.seat);
     if (room.hostSeat === player.seat) this.clearHostTransfer(room);
-    this.pushSystem(room, { type: 'reconnected', seat: player.seat });
     this.scheduleHostTransferIfNeeded(room);
     this.scheduleTurnGraceIfNeeded(room);
     this.touch(room);
@@ -655,7 +639,6 @@ export class RoomManager {
     const { room, player } = entry;
     if (!player.connected) return;
     player.connected = false;
-    this.pushSystem(room, { type: 'disconnected', seat: player.seat });
     if (room.phase === 'lobby') this.scheduleLobbyRemoval(room, player.seat);
     this.scheduleHostTransferIfNeeded(room);
     this.scheduleTurnGraceIfNeeded(room);
@@ -671,7 +654,6 @@ export class RoomManager {
     room: InternalRoom,
     seat: Seat,
     options: {
-      systemEvent?: SystemChatEvent;
       kickReason?: 'removed' | 'room-closed';
       broadcast?: boolean;
       persist?: boolean;
@@ -694,22 +676,7 @@ export class RoomManager {
 
     if (room.hostSeat === seat) {
       const nextHost = this.pickNextConnected(room, seat) ?? this.pickNextPresent(room, seat);
-      if (nextHost !== null) {
-        room.hostSeat = nextHost;
-        this.pushSystem(room, { type: 'host-changed', seat: nextHost });
-      }
-    }
-
-    if (
-      !options.systemEvent ||
-      options.systemEvent.type === 'joined' ||
-      options.systemEvent.type === 'host-changed' ||
-      options.systemEvent.type === 'match-started'
-    ) {
-      // Host changes are pushed explicitly above for accurate ordering.
-    } else {
-      // The removed player is no longer in room.players; keep their name in the notice.
-      this.pushSystem(room, { ...options.systemEvent, name: player.name });
+      if (nextHost !== null) room.hostSeat = nextHost;
     }
 
     if (options.kickReason) {
@@ -729,9 +696,7 @@ export class RoomManager {
     if (entry.room.phase === 'active' && !allowActive) {
       throw new ActionError('ALREADY_IN_MATCH');
     }
-    this.removeSeatInternal(entry.room, entry.player.seat, {
-      systemEvent: { type: 'left', seat: entry.player.seat },
-    });
+    this.removeSeatInternal(entry.room, entry.player.seat);
   }
 
   // -------------------------------------------------------------------------
@@ -786,14 +751,13 @@ export class RoomManager {
           null,
           null,
         ],
-        scores: [settings.startingPoints, settings.startingPoints, settings.startingPoints, settings.startingPoints],
-        roundWins: [0, 0, 0, 0],
+        scores: new Array<number>(settings.playerCount).fill(settings.startingPoints),
+        roundWins: new Array<number>(settings.playerCount).fill(0),
         roundsPlayed: 0,
         round: null,
         lastRound: null,
         history: [],
         matchResult: null,
-        chat: [],
         version: 1,
         lastMove: null,
         moveSeq: 0,
@@ -836,18 +800,23 @@ export class RoomManager {
       const other = this.findEntry(guestId);
       if (other) {
         if (other.room.phase === 'active') throw new ActionError('ALREADY_IN_MATCH');
-        this.removeSeatInternal(other.room, other.player.seat, {
-          systemEvent: { type: 'left', seat: other.player.seat },
-        });
+        this.removeSeatInternal(other.room, other.player.seat);
       }
 
       // The room reference may have been untouched by leaving another room.
       if (room.phase === 'active') throw new ActionError('ROOM_IN_PROGRESS');
       if (room.phase === 'finished') throw new ActionError('ROOM_FINISHED');
+      const capacity = room.settings.playerCount;
       const occupied = room.players.filter((p): p is InternalPlayer => p !== null);
       if (occupied.some((p) => namesEqual(p.name, name))) throw new ActionError('NAME_TAKEN');
-      if (occupied.length >= MAX_PLAYERS) throw new ActionError('ROOM_FULL');
-      const freeSeat = room.players.findIndex((p) => p === null);
+      if (occupied.length >= capacity) throw new ActionError('ROOM_FULL');
+      let freeSeat = -1;
+      for (let seat = 0; seat < capacity; seat++) {
+        if (room.players[seat] === null) {
+          freeSeat = seat;
+          break;
+        }
+      }
       if (freeSeat === -1) throw new ActionError('ROOM_FULL');
 
       const now = this.now();
@@ -862,7 +831,6 @@ export class RoomManager {
       };
       room.players[freeSeat] = player;
       this.guestIndex.set(guestId, code);
-      this.pushSystem(room, { type: 'joined', seat: player.seat });
       this.touch(room);
       this.commit(room);
       return ok({ code });
@@ -887,6 +855,7 @@ export class RoomManager {
       code: entry.room.code,
       phase: entry.room.phase,
       playerCount: players.length,
+      maxPlayers: entry.room.settings.playerCount,
       connectedCount: players.filter((p) => p.connected).length,
     };
   }
@@ -937,17 +906,26 @@ export class RoomManager {
       if (entry.room.phase !== 'lobby') throw new ActionError('WRONG_PHASE');
       const parsed = validateMatchSettings(input);
       if (!parsed.ok) throw new ActionError('INVALID_SETTINGS', parsed.errors.join(' '));
-      entry.room.settings = parsed.value;
-      // Reflect the new starting score while still in the lobby.
-      entry.room.scores = [
-        parsed.value.startingPoints,
-        parsed.value.startingPoints,
-        parsed.value.startingPoints,
-        parsed.value.startingPoints,
-      ];
-      this.touch(entry.room);
-      this.commit(entry.room);
-      return ok({ settings: parsed.value });
+      const next = parsed.value;
+      const room = entry.room;
+      const previousCount = room.settings.playerCount;
+      if (next.playerCount < previousCount) {
+        // Seats are allocated contiguously from 0; reject a reduction that would cut an occupied seat.
+        const occupiedBeyond = room.players.some((p, seat) => p !== null && seat >= next.playerCount);
+        if (occupiedBeyond) throw new ActionError('SEATS_OCCUPIED');
+      }
+      room.settings = next;
+      // Reflect the new starting score / player count while still in the lobby.
+      room.scores = new Array<number>(next.playerCount).fill(next.startingPoints);
+      room.roundWins = new Array<number>(next.playerCount).fill(0);
+      if (next.playerCount > previousCount) {
+        for (let seat = previousCount; seat < next.playerCount; seat++) room.players[seat] = null;
+      }
+      // Any rule change invalidates previous ready confirmations.
+      for (const p of room.players) if (p) p.ready = false;
+      this.touch(room);
+      this.commit(room);
+      return ok({ settings: next });
     } catch (error) {
       if (error instanceof ActionError) return fail(error.code, error.message);
       console.error('[roomManager] updateSettings failed:', error);
@@ -963,10 +941,7 @@ export class RoomManager {
       if (seat === entry.player.seat) throw new ActionError('BAD_REQUEST', 'You cannot remove yourself.');
       const target = entry.room.players[seat];
       if (!target) throw new ActionError('BAD_REQUEST', 'That seat is already empty.');
-      this.removeSeatInternal(entry.room, seat, {
-        systemEvent: { type: 'kicked', seat },
-        kickReason: 'removed',
-      });
+      this.removeSeatInternal(entry.room, seat, { kickReason: 'removed' });
       return ok({ seat });
     } catch (error) {
       if (error instanceof ActionError) return fail(error.code, error.message);
@@ -985,7 +960,6 @@ export class RoomManager {
       if (!target) throw new ActionError('BAD_REQUEST', 'That seat is empty.');
       if (!target.connected) throw new ActionError('BAD_REQUEST', 'That player is not connected.');
       room.hostSeat = seat;
-      this.pushSystem(room, { type: 'host-changed', seat });
       this.touch(room);
       this.commit(room);
       return ok({ seat });
@@ -1000,8 +974,10 @@ export class RoomManager {
     return this.runAction(({ room, player }) => {
       if (room.hostSeat !== player.seat) throw new ActionError('NOT_HOST');
       if (room.phase !== 'lobby') throw new ActionError('WRONG_PHASE');
-      const present = room.players.filter((p): p is InternalPlayer => p !== null);
-      if (present.length < MAX_PLAYERS) throw new ActionError('NOT_ENOUGH_PLAYERS');
+      const playerCount = room.settings.playerCount;
+      const active = activeSeats(playerCount);
+      const present = active.map((seat) => room.players[seat]).filter((p): p is InternalPlayer => p !== null && p !== undefined);
+      if (present.length !== playerCount) throw new ActionError('NOT_ENOUGH_PLAYERS');
       if (present.some((p) => !p.connected || !p.ready)) throw new ActionError('NOT_READY');
 
       this.clearLobbyTimers(room);
@@ -1009,19 +985,19 @@ export class RoomManager {
       this.clearTurnTimer(room);
 
       const sp = room.settings.startingPoints;
-      room.scores = [sp, sp, sp, sp];
-      room.roundWins = [0, 0, 0, 0];
+      room.scores = new Array<number>(playerCount).fill(sp);
+      room.roundWins = new Array<number>(playerCount).fill(0);
       room.roundsPlayed = 0;
       room.history = [];
       room.lastRound = null;
       room.matchResult = null;
       room.lastMove = null;
+      room.moveSeq = 0;
 
-      const starter = this.rngInt(SEAT_COUNT) as Seat;
+      const starter = this.rngInt(playerCount) as Seat;
       const round = this.createNextRound(room, starter, 1);
       room.round = round;
       room.phase = 'active';
-      this.pushSystem(room, { type: 'match-started' });
       room.lastMove = { seq: ++room.moveSeq, kind: 'round-start', seat: starter, at: this.now() };
       this.scheduleTurnGraceIfNeeded(room);
       this.touch(room);
@@ -1038,13 +1014,14 @@ export class RoomManager {
         code: room.code,
         roundNumber,
         starterSeat,
+        playerCount: room.settings.playerCount,
         roundsPlayed: room.roundsPlayed,
       });
     }
     if (!deck) {
       deck = shuffleDeck(buildTileSet(), this.rngInt);
     }
-    return createRound({ roundNumber, starterSeat, deck });
+    return createRound({ roundNumber, starterSeat, playerCount: room.settings.playerCount, deck });
   }
 
   leave(guestId: string, actionId?: string): AckResult<{ left: true }> {
@@ -1062,9 +1039,7 @@ export class RoomManager {
         this.finishAbandoned(room, player.seat);
         this.removeSeatInternal(room, player.seat, { broadcast: true });
       } else {
-        this.removeSeatInternal(room, player.seat, {
-          systemEvent: { type: 'left', seat: player.seat },
-        });
+        this.removeSeatInternal(room, player.seat);
       }
       if (cacheKey && this.rooms.get(room.code) === room) {
         this.cacheAction(room, cacheKey, { left: true });
@@ -1083,7 +1058,7 @@ export class RoomManager {
       if (room.phase !== 'active') throw new ActionError('WRONG_PHASE');
       if (!room.round || room.round.phase !== 'round-over') throw new ActionError('WRONG_PHASE');
       if (room.matchResult) throw new ActionError('WRONG_PHASE');
-      const starter = nextSeat(room.round.starterSeat);
+      const starter = nextSeat(room.round.starterSeat, room.settings.playerCount);
       const roundNumber = room.roundsPlayed + 1;
       room.round = this.createNextRound(room, starter, roundNumber);
       room.lastRound = null;
@@ -1101,6 +1076,7 @@ export class RoomManager {
       if (room.phase !== 'finished') throw new ActionError('WRONG_PHASE');
       this.clearAllTimers(room);
       const sp = room.settings.startingPoints;
+      const playerCount = room.settings.playerCount;
       room.phase = 'lobby';
       room.round = null;
       room.lastRound = null;
@@ -1108,8 +1084,8 @@ export class RoomManager {
       room.matchResult = null;
       room.history = [];
       room.roundsPlayed = 0;
-      room.scores = [sp, sp, sp, sp];
-      room.roundWins = [0, 0, 0, 0];
+      room.scores = new Array<number>(playerCount).fill(sp);
+      room.roundWins = new Array<number>(playerCount).fill(0);
       for (const p of room.players) {
         if (p) p.ready = false;
       }
@@ -1255,64 +1231,6 @@ export class RoomManager {
   }
 
   // -------------------------------------------------------------------------
-  // Chat and reactions
-  // -------------------------------------------------------------------------
-
-  sendChat(guestId: string, text: unknown, actionId: string): AckResult<{ sent: true }> {
-    return this.runAction(({ room, player }) => {
-      const normalized = normalizeChatText(text);
-      if ('error' in normalized) throw new ActionError(normalized.error);
-      this.pushChat(room, {
-        id: newId('c'),
-        kind: 'text',
-        seat: player.seat,
-        name: player.name,
-        text: normalized.text,
-        at: this.now(),
-      });
-      this.touch(room);
-      this.commit(room);
-      return { sent: true as const };
-    }, guestId, actionId);
-  }
-
-  sendQuick(guestId: string, quickId: QuickChatId, actionId: string): AckResult<{ sent: true }> {
-    return this.runAction(({ room, player }) => {
-      if (!QUICK_CHAT_IDS.includes(quickId)) throw new ActionError('BAD_REQUEST');
-      this.pushChat(room, {
-        id: newId('q'),
-        kind: 'quick',
-        seat: player.seat,
-        name: player.name,
-        quickId,
-        at: this.now(),
-      });
-      this.touch(room);
-      this.commit(room);
-      return { sent: true as const };
-    }, guestId, actionId);
-  }
-
-  sendReaction(guestId: string, emoji: ReactionEmoji, nonce: string): AckResult<{ sent: true }> {
-    try {
-      const entry = this.requireEntry(guestId);
-      if (!REACTION_EMOJIS.includes(emoji)) throw new ActionError('BAD_REQUEST');
-      const event: ReactionEvent = {
-        id: `${entry.player.seat}-${nonce}`.slice(0, 64),
-        seat: entry.player.seat,
-        emoji,
-        at: this.now(),
-      };
-      this.hooks.broadcastReaction(entry.room, event);
-      return ok({ sent: true as const });
-    } catch (error) {
-      if (error instanceof ActionError) return fail(error.code, error.message);
-      console.error('[roomManager] sendReaction failed:', error);
-      return fail('INTERNAL');
-    }
-  }
-
-  // -------------------------------------------------------------------------
   // Stats
   // -------------------------------------------------------------------------
 
@@ -1337,8 +1255,9 @@ export class RoomManager {
 
 export function serializeRound(room: InternalRoom, seat: Seat): RoundView {
   const round = room.round!;
-  const handCounts: [number, number, number, number] = [0, 0, 0, 0];
-  for (let s = 0; s < SEAT_COUNT; s++) handCounts[s] = round.hands[s]?.length ?? 0;
+  const playerCount = round.playerCount;
+  const handCounts: number[] = [];
+  for (let s = 0; s < playerCount; s++) handCounts[s] = round.hands[s]?.length ?? 0;
   const isRecipientTurn = round.turnSeat === seat;
   return {
     roundNumber: round.roundNumber,
@@ -1366,8 +1285,9 @@ export function serializeRound(room: InternalRoom, seat: Seat): RoundView {
 }
 
 export function serializeRoom(room: InternalRoom, seat: Seat): RoomView {
+  const playerCount = room.settings.playerCount;
   const players: PublicPlayer[] = [];
-  for (let s = 0; s < SEAT_COUNT; s++) {
+  for (let s = 0; s < playerCount; s++) {
     const p = room.players[s];
     if (!p) continue;
     players.push({
@@ -1377,14 +1297,14 @@ export function serializeRoom(room: InternalRoom, seat: Seat): RoomView {
       isHost: room.hostSeat === s,
       connected: p.connected,
       ready: p.ready,
-      score: room.scores[s],
-      roundWins: room.roundWins[s],
+      score: room.scores[s] ?? 0,
+      roundWins: room.roundWins[s] ?? 0,
     });
   }
   const match: MatchView = {
     roundsPlayed: room.roundsPlayed,
-    scores: [...room.scores] as ScoreTuple,
-    roundWins: [...room.roundWins] as ScoreTuple,
+    scores: room.scores.slice(0, playerCount),
+    roundWins: room.roundWins.slice(0, playerCount),
     matchResult: room.matchResult,
     history: room.history,
   };
@@ -1398,10 +1318,9 @@ export function serializeRoom(room: InternalRoom, seat: Seat): RoomView {
     round: room.round ? serializeRound(room, seat) : null,
     match,
     lastRound: room.lastRound,
-    chat: room.chat.slice(-CHAT_HISTORY_LIMIT),
     version: room.version,
     createdAt: room.createdAt,
-    maxPlayers: MAX_PLAYERS,
+    maxPlayers: playerCount,
   };
 }
 

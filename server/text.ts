@@ -1,4 +1,4 @@
-import { AVATAR_COUNT, CHAT_MAX_LENGTH, NAME_MAX_LENGTH, NAME_MIN_LENGTH } from '../src/shared/protocol';
+import { AVATAR_COUNT, NAME_MAX_LENGTH, NAME_MIN_LENGTH } from '../src/shared/protocol';
 
 const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F]/g;
 const BIDI_OVERRIDES = /[\u202A-\u202E\u2066-\u2069]/g;
@@ -23,20 +23,6 @@ export function normalizeAvatarId(input: unknown): number | null {
     return null;
   }
   return input;
-}
-
-/** Single-line chat text with control characters removed. Returns null when empty or invalid. */
-export function normalizeChatText(input: unknown): { text: string } | { error: 'CHAT_EMPTY' | 'CHAT_TOO_LONG' } {
-  if (typeof input !== 'string') return { error: 'CHAT_EMPTY' };
-  const cleaned = input
-    .normalize('NFC')
-    .replace(CONTROL_CHARS, ' ')
-    .replace(BIDI_OVERRIDES, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return { error: 'CHAT_EMPTY' };
-  if (Array.from(cleaned).length > CHAT_MAX_LENGTH) return { error: 'CHAT_TOO_LONG' };
-  return { text: cleaned };
 }
 
 export function namesEqual(a: string, b: string): boolean {

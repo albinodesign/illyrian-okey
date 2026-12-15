@@ -1,13 +1,4 @@
-import type {
-  DiscardEntry,
-  NumberTile,
-  RoundPhase,
-  RoundState,
-  Seat,
-  Tile,
-  TileFace,
-  WinInfo,
-} from '../engine/types';
+import type { NumberTile, RoundPhase, RoundState, Seat, Tile, TileFace, WinInfo } from '../engine/types';
 import type { MatchResult, ScoreTuple } from '../engine/scoring';
 import type { MatchSettings } from './settings';
 
@@ -15,25 +6,11 @@ import type { MatchSettings } from './settings';
 // Constants
 // ---------------------------------------------------------------------------
 
+/** Absolute maximum table size. Actual capacity is `settings.playerCount` (2, 3 or 4). */
 export const MAX_PLAYERS = 4;
 export const NAME_MIN_LENGTH = 2;
 export const NAME_MAX_LENGTH = 16;
-export const CHAT_MAX_LENGTH = 200;
-export const CHAT_HISTORY_LIMIT = 60;
 export const AVATAR_COUNT = 8;
-
-export const QUICK_CHAT_IDS = [
-  'good-luck',
-  'bravo',
-  'lets-play',
-  'one-more-round',
-  'wait',
-  'gg',
-] as const;
-export type QuickChatId = (typeof QUICK_CHAT_IDS)[number];
-
-export const REACTION_EMOJIS = ['👏', '🔥', '😂', '😮', '🍀', '❤️'] as const;
-export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
 
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_PREFIX = 'ILLY-';
@@ -118,8 +95,8 @@ export interface RoundView {
   okey: TileFace;
   /** The recipient's own hand only. */
   hand: Tile[];
-  /** Public tile count for seats 0–3 (0 when a seat is empty). */
-  handCounts: [number, number, number, number];
+  /** Public tile count for every active seat (array length = settings.playerCount). */
+  handCounts: number[];
   stockCount: number;
   discards: PublicDiscard[];
   /** Only present when it belongs to the recipient (never leaks another player's draw). */
@@ -142,43 +119,6 @@ export interface MatchView {
   history: RoundOutcome[];
 }
 
-export interface TextChatMessage {
-  id: string;
-  kind: 'text';
-  seat: Seat;
-  name: string;
-  text: string;
-  at: number;
-}
-
-export interface QuickChatMessage {
-  id: string;
-  kind: 'quick';
-  seat: Seat;
-  name: string;
-  quickId: QuickChatId;
-  at: number;
-}
-
-export type SystemChatEvent =
-  | { type: 'joined'; seat: Seat; name?: string }
-  | { type: 'left'; seat: Seat; name?: string }
-  | { type: 'disconnected'; seat: Seat; name?: string }
-  | { type: 'reconnected'; seat: Seat; name?: string }
-  | { type: 'host-changed'; seat: Seat; name?: string }
-  | { type: 'kicked'; seat: Seat; name?: string }
-  | { type: 'match-abandoned'; seat: Seat; name?: string }
-  | { type: 'match-started' };
-
-export interface SystemChatMessage {
-  id: string;
-  kind: 'system';
-  event: SystemChatEvent;
-  at: number;
-}
-
-export type ChatMessage = TextChatMessage | QuickChatMessage | SystemChatMessage;
-
 export interface RoomView {
   code: string;
   phase: RoomPhase;
@@ -189,17 +129,10 @@ export interface RoomView {
   round: RoundView | null;
   match: MatchView;
   lastRound: RoundOutcome | null;
-  chat: ChatMessage[];
   version: number;
   createdAt: number;
+  /** Equals settings.playerCount: 2, 3 or 4. */
   maxPlayers: number;
-}
-
-export interface ReactionEvent {
-  id: string;
-  seat: Seat;
-  emoji: ReactionEmoji;
-  at: number;
 }
 
 export interface OnlineStats {
@@ -212,6 +145,7 @@ export interface RoomSummary {
   code: string;
   phase: RoomPhase;
   playerCount: number;
+  maxPlayers: number;
   connectedCount: number;
 }
 
@@ -285,16 +219,12 @@ export interface ClientToServerEvents {
   'game:takeDiscard': (payload: ActionPayload, ack: Ack<{ taken: true }>) => void;
   'game:discard': (payload: DiscardPayload, ack: Ack<{ won: boolean }>) => void;
   'game:pass': (payload: ActionPayload, ack: Ack<{ ended: true }>) => void;
-  'chat:send': (payload: { text: string; actionId: string }, ack: Ack<{ sent: true }>) => void;
-  'chat:quick': (payload: { quickId: QuickChatId; actionId: string }, ack: Ack<{ sent: true }>) => void;
-  'reaction:send': (payload: { emoji: ReactionEmoji; nonce: string }, ack: Ack<{ sent: true }>) => void;
   'stats:get': (ack: Ack<OnlineStats>) => void;
 }
 
 export interface ServerToClientEvents {
   'room:state': (view: RoomView) => void;
   'room:kicked': (payload: { code: string; reason: 'removed' | 'room-closed' | 'left'; seat?: Seat }) => void;
-  'room:reaction': (payload: ReactionEvent) => void;
   'stats:update': (stats: OnlineStats) => void;
 }
 
@@ -303,6 +233,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   INVALID_NAME: 'Please choose a name between 2 and 16 characters.',
   INVALID_AVATAR: 'Please choose a valid avatar.',
   INVALID_SETTINGS: 'Those table rules are not valid.',
+  SEATS_OCCUPIED: 'That player count is smaller than the number of seated players.',
   ROOM_NOT_FOUND: 'That table does not exist or has expired.',
   ROOM_FULL: 'That table is already full.',
   ROOM_IN_PROGRESS: 'That table is already playing.',
@@ -311,8 +242,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   NOT_IN_ROOM: 'You are not seated at this table.',
   NOT_HOST: 'Only the host can do that.',
   WRONG_PHASE: 'That action is not possible right now.',
-  NOT_READY: 'All four players must be connected and ready.',
-  NOT_ENOUGH_PLAYERS: 'Four players are needed to start.',
+  NOT_READY: 'All players must be connected and ready.',
+  NOT_ENOUGH_PLAYERS: 'All seats must be filled before starting.',
   ALREADY_IN_MATCH: 'You are still seated at an active table. Return to it first.',
   ROUND_OVER: 'This round is over.',
   NOT_YOUR_TURN: 'It is not your turn.',
@@ -323,8 +254,6 @@ export const ERROR_MESSAGES: Record<string, string> = {
   STOCK_NOT_EMPTY: 'Tiles remain in the stock.',
   RATE_LIMITED: 'You are doing that too quickly. Please wait a moment.',
   SESSION_REQUIRED: 'Your session has expired. Reconnecting…',
-  CHAT_TOO_LONG: 'Messages can be up to 200 characters.',
-  CHAT_EMPTY: 'Write a message first.',
   INTERNAL: 'Something went wrong. Please try again.',
   TIMEOUT: 'The table did not respond. Reconnecting…',
 };

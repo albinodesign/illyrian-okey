@@ -46,11 +46,16 @@ export async function createLobby(
   page: Page,
   name = 'Alban',
   avatar?: string,
+  playerCount: 2 | 3 | 4 = 4,
 ): Promise<string> {
   await page.goto('/create');
   await expect(page.getByRole('heading', { name: 'Create a table' })).toBeVisible();
   await page.getByLabel('Your name').fill(name);
   if (avatar) await page.getByRole('radio', { name: avatar }).click();
+  if (playerCount !== 4) {
+    await page.getByTestId(`player-count-${playerCount}`).click();
+    await expect(page.getByTestId(`player-count-${playerCount}`)).toHaveAttribute('aria-checked', 'true');
+  }
   await page.getByRole('button', { name: 'Create private table' }).click();
   await page.waitForURL(/\/room\/ILLY-[A-Z0-9]{4}$/, { timeout: 15_000 });
   const code = new URL(page.url()).pathname.split('/').pop()!;
@@ -120,20 +125,22 @@ export interface TableSetup {
 
 export async function setupTable(
   browser: Browser,
-  options: { kinds?: MobileKind[]; names?: string[]; avatars?: string[] } = {},
+  options: { kinds?: MobileKind[]; names?: string[]; avatars?: string[]; playerCount?: 2 | 3 | 4 } = {},
 ): Promise<{ setup: TableSetup; sessions: MobileSession[] }> {
-  const kinds = options.kinds ?? ['iphone13', 'iphone13', 'pixel7', 'iphoneSE'];
-  const names = options.names ?? ['Alban', 'Elona', 'Ardit', 'Vjosa'];
+  const playerCount = options.playerCount ?? 4;
+  const defaultKinds: MobileKind[] = ['iphone13', 'iphone13', 'pixel7', 'iphoneSE'];
+  const kinds = options.kinds ?? defaultKinds.slice(0, playerCount);
+  const names = (options.names ?? ['Alban', 'Elona', 'Ardit', 'Vjosa']).slice(0, playerCount);
   const avatars = options.avatars ?? ['Eagle wing', 'Sun of the south', 'Stone tower', 'Flame'];
   const sessions: MobileSession[] = [];
-  for (let i = 0; i < 4; i++) sessions.push(await launchMobile(browser, kinds[i]!));
+  for (let i = 0; i < playerCount; i++) sessions.push(await launchMobile(browser, kinds[i]!));
   const pages = sessions.map((s) => s.page);
-  const code = await createLobby(pages[0]!, names[0]!, avatars[0]);
-  await joinViaInvite(pages[1]!, code, names[1]!, avatars[1]);
-  await joinViaCode(pages[2]!, code, names[2]!, avatars[2]);
-  await joinViaInvite(pages[3]!, code, names[3]!, avatars[3]);
+  const code = await createLobby(pages[0]!, names[0]!, avatars[0], playerCount);
+  if (playerCount >= 2) await joinViaInvite(pages[1]!, code, names[1]!, avatars[1]);
+  if (playerCount >= 3) await joinViaCode(pages[2]!, code, names[2]!, avatars[2]);
+  if (playerCount >= 4) await joinViaInvite(pages[3]!, code, names[3]!, avatars[3]);
   for (const page of pages) {
-    await expect(page.locator('.seat-card').filter({ hasNotText: 'Open seat' })).toHaveCount(4, { timeout: 10_000 });
+    await expect(page.locator('.seat-card').filter({ hasNotText: 'Open seat' })).toHaveCount(playerCount, { timeout: 10_000 });
   }
   return { setup: { code, host: pages[0]!, pages, names }, sessions };
 }
@@ -197,33 +204,44 @@ export async function centerOf(locator: ReturnType<Page['locator']>): Promise<{ 
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-/** Returns the page whose center status shows it is their draw phase. */
+/** Returns the page whose turn it is and who can draw (or end the round when stock is empty). */
 export async function waitForDrawTurn(pages: Page[], timeout = 12_000): Promise<Page> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     for (const page of pages) {
-      const text = await page.locator('.table-status').textContent().catch(() => '');
-      if (text && /Your turn · draw or take the discard/.test(text.replace(/\s+/g, ' '))) return page;
+      const ownTurn = await page.locator('.own-turn-pill').count().catch(() => 0);
+      if (!ownTurn) continue;
+      const canDraw = await page
+        .getByRole('button', { name: /^(Draw tile|End round)/ })
+        .count()
+        .catch(() => 0);
+      if (canDraw > 0) return page;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error('Timed out waiting for a player draw turn');
 }
 
-/** Returns the page whose center status shows it is their discard phase. */
+/** Returns the page whose turn it is and who is in their discard phase. */
 export async function waitForDiscardTurn(pages: Page[], timeout = 12_000): Promise<Page> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     for (const page of pages) {
-      const text = await page.locator('.table-status').textContent().catch(() => '');
-      const normalized = (text ?? '').replace(/\s+/g, ' ');
-      if (/Your turn · discard a tile/.test(normalized) || /Your turn · discard one tile/.test(normalized)) {
-        return page;
-      }
+      const ownTurn = await page.locator('.own-turn-pill').count().catch(() => 0);
+      if (!ownTurn) continue;
+      const canDiscard = await page
+        .getByRole('button', { name: /^(Discard tile|Done)$/ })
+        .count()
+        .catch(() => 0);
+      if (canDiscard > 0) return page;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error('Timed out waiting for a player discard turn');
+}
+
+export async function expectWaitingFor(page: Page, name: string): Promise<void> {
+  await expect(page.locator('.action-hint.action-wait')).toContainText(`Waiting for ${name}`);
 }
 
 export async function ownName(page: Page): Promise<string> {

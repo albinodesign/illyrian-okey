@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
-import { Lock } from 'lucide-react';
+import { Lock, Minus, Plus } from 'lucide-react';
 import type { Tile, TileFace } from '../../engine/types';
 import { OkeyTile, physicalTileLabel } from './Tile';
 import { useElementWidth } from '../../lib/hooks';
+import { tileHeight } from '../../lib/tileMetrics';
+import { TILE_SIZE } from '../../lib/tileMetrics';
 import { useApp } from '../providers/AppProvider';
 
 interface DragState {
@@ -28,6 +30,11 @@ interface DragVisual {
   overDiscard: boolean;
 }
 
+export interface RackEntry {
+  tileId: string;
+  source: 'stock' | 'discard';
+}
+
 export interface TileRackProps {
   tiles: Tile[];
   okey: TileFace;
@@ -35,6 +42,10 @@ export interface TileRackProps {
   drawnTileId: string | null;
   lockedTileId: string | null;
   singleRow: boolean;
+  groupMode: boolean;
+  breakBefore: Set<string>;
+  entry: RackEntry | null;
+  activeGlow?: boolean;
   canDropTile: (tileId: string) => boolean;
   isPointOverDiscard: (x: number, y: number) => boolean;
   onSelect: (tileId: string) => void;
@@ -42,7 +53,12 @@ export interface TileRackProps {
   onDropDiscard: (tileId: string) => void;
   onDiscardHover: (active: boolean) => void;
   onDragStart?: () => void;
+  onToggleBreak: (tileId: string) => boolean;
+  onBreakLimit?: () => void;
 }
+
+const GROUP_HANDLE = 12;
+const GROUP_HANDLE_EXTRA = 6;
 
 export function TileRack({
   tiles,
@@ -51,6 +67,10 @@ export function TileRack({
   drawnTileId,
   lockedTileId,
   singleRow,
+  groupMode,
+  breakBefore,
+  entry,
+  activeGlow = false,
   canDropTile,
   isPointOverDiscard,
   onSelect,
@@ -58,8 +78,10 @@ export function TileRack({
   onDropDiscard,
   onDiscardHover,
   onDragStart,
+  onToggleBreak,
+  onBreakLimit,
 }: TileRackProps) {
-  const { t, haptic } = useApp();
+  const { t, haptic, reducedMotion } = useApp();
   const [rackRef, width] = useElementWidth<HTMLDivElement>();
   const [dragVisual, setDragVisual] = useState<DragVisual | null>(null);
 
@@ -67,7 +89,6 @@ export function TileRack({
   const overRef = useRef(false);
   const suppressClickRef = useRef(false);
 
-  // Latest values for the long-lived window pointer listeners.
   const latest = useRef({
     tiles,
     singleRow,
@@ -91,20 +112,36 @@ export function TileRack({
     haptic,
   };
 
-  const gap = singleRow ? 3 : 4;
-  const safeWidth = width > 0 ? width : 340;
-  // Fixed capacity keeps tile size stable when the hand goes 15 → 14 tiles.
-  const columns = singleRow ? 15 : 8;
-  const tileW = Math.max(22, Math.min(singleRow ? 50 : 48, (safeWidth - 8 - (columns - 1) * gap) / columns));
-  const tileH = Math.round((tileW / 0.7) * 100) / 100;
-  const layoutRef = useRef({ tileW, tileH });
-  layoutRef.current = { tileW, tileH };
+  const safeWidth = width > 0 ? width : 360;
+  const baseGap = safeWidth < 340 ? TILE_SIZE.rackGapNarrow : TILE_SIZE.rackGapWide;
+  const shelfPaddingX = 6;
+  const available = safeWidth - shelfPaddingX * 2;
+  const columns = singleRow ? TILE_SIZE.rackColumnsLandscape : TILE_SIZE.rackColumnsPortrait;
 
   const rows = useMemo(() => {
     if (singleRow) return [tiles];
     const firstCount = Math.ceil(tiles.length / 2);
     return [tiles.slice(0, firstCount), tiles.slice(firstCount)].filter((row) => row.length > 0);
   }, [tiles, singleRow]);
+
+  // Row overhead for spacing / group handles so the tile width always fits the shelf.
+  let maxOverhead = 0;
+  for (const row of rows) {
+    let breaksInRow = 0;
+    for (let j = 1; j < row.length; j++) {
+      if (breakBefore.has(row[j]!.id)) breaksInRow += 1;
+    }
+    const boundaries = Math.max(0, row.length - 1);
+    const overhead = groupMode
+      ? boundaries * GROUP_HANDLE + breaksInRow * GROUP_HANDLE_EXTRA
+      : boundaries * baseGap + breaksInRow * TILE_SIZE.groupBreakGap;
+    if (overhead > maxOverhead) maxOverhead = overhead;
+  }
+  const maxTile = singleRow ? TILE_SIZE.rackMaxLandscape : TILE_SIZE.rackMaxPortrait;
+  const tileW = Math.max(TILE_SIZE.rackMin, Math.min(maxTile, (available - maxOverhead) / columns));
+  const tileH = tileHeight(tileW);
+  const layoutRef = useRef({ tileW, tileH });
+  layoutRef.current = { tileW, tileH };
 
   useEffect(() => {
     const handleMove = (event: PointerEvent) => {
@@ -121,7 +158,6 @@ export function TileRack({
         current.onDragStart?.();
         current.haptic(8);
       }
-      // Prevent page scroll/zoom while dragging a tile on touch screens.
       if (event.cancelable) event.preventDefault();
       drag.x = event.clientX;
       drag.y = event.clientY;
@@ -222,7 +258,12 @@ export function TileRack({
   };
 
   const focusSibling = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+    const delta =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
     if (delta === 0) return;
     event.preventDefault();
     const container = event.currentTarget.closest('.tile-rack');
@@ -233,59 +274,108 @@ export function TileRack({
   };
 
   const ghostTile = dragVisual ? tiles.find((tile) => tile.id === dragVisual.tileId) : null;
+  const useEntryAnimation = Boolean(entry) && !reducedMotion;
 
   return (
     <div className="tile-rack" ref={rackRef} role="group" aria-label={t('game.ownTilesAria', { n: tiles.length })}>
-      <div className="tile-rack-rows" style={{ gap: singleRow ? 0 : 7 }}>
+      <div className="rack-shell" data-active={activeGlow ? 'true' : 'false'} data-group-mode={groupMode ? 'true' : 'false'}>
         {rows.map((row, rowIndex) => (
-          <div key={rowIndex} className="tile-rack-row" style={{ gap }}>
-            {row.map((tile) => {
-              const selected = selectedId === tile.id;
-              const isNew = drawnTileId === tile.id;
-              const isLocked = lockedTileId === tile.id;
-              const isDragging = dragVisual?.tileId === tile.id;
-              let label = physicalTileLabel(tile, okey, t);
-              if (isNew) label += `, ${t('game.tileNew')}`;
-              if (isLocked) label += `, ${t('game.tileLocked')}`;
-              return (
-                <motion.div
-                  key={tile.id}
-                  layout
-                  transition={{ type: 'spring', stiffness: 560, damping: 40, mass: 0.7 }}
-                  style={{ width: tileW, height: tileH, position: 'relative', zIndex: selected ? 6 : 1, flex: '0 0 auto' }}
-                >
-                  <button
-                    type="button"
-                    className="rack-tile-btn"
-                    data-tile-id={tile.id}
-                    data-color={tile.kind === 'number' ? tile.color : 'false-joker'}
-                    data-number={tile.kind === 'number' ? tile.number : undefined}
-                    data-selected={selected ? 'true' : 'false'}
-                    data-dragging={isDragging ? 'true' : 'false'}
-                    data-new={isNew ? 'true' : 'false'}
-                    aria-pressed={selected}
-                    aria-label={label}
-                    onClick={(event) => {
-                      if (suppressClickRef.current) {
-                        event.preventDefault();
-                        return;
-                      }
-                      onSelect(tile.id);
-                    }}
-                    onPointerDown={(event) => onPointerDown(event, tile)}
-                    onKeyDown={focusSibling}
-                    onContextMenu={(event) => event.preventDefault()}
-                  >
-                    <OkeyTile tile={tile} okey={okey} width={tileW} />
-                    {isLocked && (
-                      <span className="rack-tile-lock" aria-hidden="true">
-                        <Lock size={9} strokeWidth={2.6} />
-                      </span>
+          <div key={rowIndex} className="rack-shelf">
+            <div className="rack-shelf-tiles">
+              {row.map((tile, j) => {
+                const selected = selectedId === tile.id;
+                const isNew = drawnTileId === tile.id;
+                const isLocked = lockedTileId === tile.id;
+                const isDragging = dragVisual?.tileId === tile.id;
+                const isBreak = j > 0 && breakBefore.has(tile.id);
+                const gapBefore = j === 0 ? 0 : baseGap + (isBreak ? TILE_SIZE.groupBreakGap : 0);
+                const handleWidth = GROUP_HANDLE + (isBreak ? GROUP_HANDLE_EXTRA : 0);
+                let label = physicalTileLabel(tile, okey, t);
+                if (isNew) label += `, ${t('game.tileNew')}`;
+                if (isLocked) label += `, ${t('game.tileLocked')}`;
+                const animateIn = useEntryAnimation && entry?.tileId === tile.id;
+                return (
+                  <Fragment key={tile.id}>
+                    {j > 0 && groupMode && (
+                      <button
+                        type="button"
+                        className="group-handle"
+                        data-active={isBreak ? 'true' : 'false'}
+                        style={{ width: handleWidth }}
+                        aria-label={
+                          isBreak
+                            ? t('game.removeGroupBreak', { tile: physicalTileLabel(tile, okey, t) })
+                            : t('game.addGroupBreak', { tile: physicalTileLabel(tile, okey, t) })
+                        }
+                        aria-pressed={isBreak}
+                        onClick={() => {
+                          haptic(6);
+                          const ok = onToggleBreak(tile.id);
+                          if (!ok) onBreakLimit?.();
+                        }}
+                      >
+                        <span className="group-handle-dot">{isBreak ? <Minus size={10} strokeWidth={3} /> : <Plus size={10} strokeWidth={3} />}</span>
+                      </button>
                     )}
-                  </button>
-                </motion.div>
-              );
-            })}
+                    <motion.div
+                      layout
+                      transition={{ type: 'spring', stiffness: 560, damping: 40, mass: 0.7 }}
+                      initial={
+                        animateIn
+                          ? {
+                              opacity: 0,
+                              y: entry?.source === 'discard' ? -64 : -78,
+                              x: entry?.source === 'discard' ? 56 : 0,
+                              scale: 0.84,
+                              rotate: entry?.source === 'discard' ? 8 : -4,
+                            }
+                          : false
+                      }
+                      animate={{ opacity: 1, y: 0, x: 0, scale: 1, rotate: 0 }}
+                      style={{
+                        width: tileW,
+                        height: tileH,
+                        position: 'relative',
+                        zIndex: selected ? 8 : 2,
+                        flex: '0 0 auto',
+                        marginLeft: j === 0 ? 0 : groupMode ? 0 : gapBefore,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="rack-tile-btn"
+                        data-tile-id={tile.id}
+                        data-color={tile.kind === 'number' ? tile.color : 'false-joker'}
+                        data-number={tile.kind === 'number' ? tile.number : undefined}
+                        data-selected={selected ? 'true' : 'false'}
+                        data-dragging={isDragging ? 'true' : 'false'}
+                        data-new={isNew ? 'true' : 'false'}
+                        aria-pressed={selected}
+                        aria-label={label}
+                        onClick={(event) => {
+                          if (suppressClickRef.current) {
+                            event.preventDefault();
+                            return;
+                          }
+                          onSelect(tile.id);
+                        }}
+                        onPointerDown={(event) => onPointerDown(event, tile)}
+                        onKeyDown={focusSibling}
+                        onContextMenu={(event) => event.preventDefault()}
+                      >
+                        <OkeyTile tile={tile} okey={okey} width={tileW} />
+                        {isLocked && (
+                          <span className="rack-tile-lock" aria-hidden="true">
+                            <Lock size={9} strokeWidth={2.6} />
+                          </span>
+                        )}
+                      </button>
+                    </motion.div>
+                  </Fragment>
+                );
+              })}
+            </div>
+            <span className="rack-shelf-lip" aria-hidden="true" />
           </div>
         ))}
       </div>
@@ -298,8 +388,8 @@ export function TileRack({
             style={{
               left: dragVisual.x - dragVisual.width / 2,
               top: dragVisual.y - dragVisual.height / 2,
-              transform: `rotate(-3deg) scale(${dragVisual.overDiscard ? 0.86 : 1.07})`,
-              opacity: dragVisual.overDiscard ? 0.8 : 1,
+              transform: `rotate(${dragVisual.overDiscard ? -2 : -3}deg) scale(${dragVisual.overDiscard ? 0.86 : 1.07})`,
+              opacity: dragVisual.overDiscard ? 0.82 : 1,
             }}
           >
             <OkeyTile tile={ghostTile} okey={okey} width={dragVisual.width} />

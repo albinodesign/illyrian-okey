@@ -9,6 +9,7 @@ import { PageHeader, ScreenAura } from '../../components/ui/Chrome';
 import { ProfileFields } from '../../components/ui/ProfileFields';
 import { RulesEditorSheet } from '../../components/settings/RulesEditorSheet';
 import { summarizeRules } from '../../components/settings/MatchRules';
+import { PlayerCountSelector } from '../../components/settings/PlayerCountSelector';
 import { useApp } from '../../components/providers/AppProvider';
 import { DEFAULT_MATCH_SETTINGS, type MatchSettings } from '../../shared/settings';
 import { validateDisplayName } from '../../lib/preferences';
@@ -102,6 +103,16 @@ export default function CreatePage() {
               disabled={submitting}
             />
 
+            <div className="mt-6">
+              <div className="field-label">{t('players.sectionTitle')}</div>
+              <div className="rounded-2xl border border-[#c9a45c]/18 bg-black/20 p-2.5">
+                <PlayerCountSelector
+                  value={settings.playerCount}
+                  onChange={(playerCount) => setSettings((prev) => ({ ...prev, playerCount }))}
+                />
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={() => setRulesOpen(true)}
@@ -115,7 +126,7 @@ export default function CreatePage() {
                   {t('create.rules')}
                 </span>
                 <span className="mt-0.5 block truncate text-[13.5px] font-bold text-[#f4ead9]">
-                  {summarizeRules(settings, t)}
+                  {t('lobby.playersSuffix', { n: settings.playerCount })} · {summarizeRules(settings, t)}
                 </span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-bold text-[#e6cc93]">

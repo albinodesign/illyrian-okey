@@ -9,6 +9,7 @@ import { useApp } from '../providers/AppProvider';
 import { Avatar } from '../ui/Avatar';
 import { OrnamentLine } from '../brand/Ornament';
 import { OkeyTile, physicalTileLabel } from './Tile';
+import { TILE_SIZE } from '../../lib/tileMetrics';
 import {
   COLOR_LETTERS,
   COLOR_NAME_KEYS,
@@ -20,8 +21,8 @@ function playerName(players: PublicPlayer[], seat: number, fallback: string): st
   return players.find((p) => p.seat === seat)?.name ?? fallback;
 }
 
-function WinningGroup({ group, okey }: { group: WinInfo['groups'][number]; okey: TileFace }) {
-  const { t } = useApp();
+function WinningGroup({ group, okey, index }: { group: WinInfo['groups'][number]; okey: TileFace; index: number }) {
+  const { t, reducedMotion } = useApp();
   const caption = formatGroupCaption(group, t);
   const ariaTiles = group.tiles
     .map((gt: GroupTile) => {
@@ -32,19 +33,23 @@ function WinningGroup({ group, okey }: { group: WinInfo['groups'][number]; okey:
       return base;
     })
     .join(', ');
+  const tileW = TILE_SIZE.result;
   return (
-    <div
+    <motion.div
       className="flex flex-col rounded-[14px] border border-[#c9a45c]/16 bg-black/25 px-2 pb-1.5 pt-1.5"
       role="group"
       aria-label={`${caption}: ${ariaTiles}`}
+      initial={reducedMotion ? false : { opacity: 0, y: 8, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ delay: 0.08 + index * 0.05, duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
     >
       <div className="flex flex-wrap items-start justify-center gap-1.5">
         {group.tiles.map((gt) => {
           const special = gt.tile.kind === 'false-joker' || isWild(gt.tile, okey);
           const note = special && gt.represents ? `${COLOR_LETTERS[gt.represents.color]}${gt.represents.number}` : '';
           return (
-            <div key={gt.tile.id} className="flex w-[31px] flex-col items-center gap-0.5">
-              <OkeyTile tile={gt.tile} okey={okey} width={30} />
+            <div key={gt.tile.id} className="flex flex-col items-center gap-0.5" style={{ width: tileW + 1 }}>
+              <OkeyTile tile={gt.tile} okey={okey} width={tileW} />
               <span className="h-[10px] text-[8px] font-extrabold leading-none tracking-[0.02em] text-[#e6cc93]">
                 {note}
               </span>
@@ -55,7 +60,7 @@ function WinningGroup({ group, okey }: { group: WinInfo['groups'][number]; okey:
       <div className="mt-0.5 text-center text-[8.5px] font-bold uppercase tracking-[0.07em] text-[#9b9081]">
         {caption}
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -63,7 +68,7 @@ export function WinningHandView({ winInfo, okey }: { winInfo: WinInfo; okey: Til
   return (
     <div className="flex flex-wrap justify-center gap-1.5">
       {winInfo.groups.map((group, idx) => (
-        <WinningGroup key={idx} group={group} okey={okey} />
+        <WinningGroup key={idx} group={group} okey={okey} index={idx} />
       ))}
     </div>
   );
@@ -142,13 +147,14 @@ export function RoundResultsOverlay({
       aria-modal="true"
       aria-label={t('result.roundComplete', { n: outcome.roundNumber })}
     >
-      <div className="ambient-pattern" aria-hidden="true" />
-      <motion.div
-        className="result-inner relative z-10"
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.2, 0.8, 0.2, 1] }}
-      >
+      <div className="result-scroll">
+        <div className="ambient-pattern" aria-hidden="true" />
+        <motion.div
+          className="result-inner relative z-10"
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: [0.2, 0.8, 0.2, 1] }}
+        >
         <OrnamentLine className="w-full max-w-[260px]" />
         <p className="eyebrow mt-2.5 text-center">{t('result.roundComplete', { n: outcome.roundNumber })}</p>
 
@@ -237,7 +243,10 @@ export function RoundResultsOverlay({
           </div>
         </section>
 
-        <div className="mt-4 w-full">
+        </motion.div>
+      </div>
+      <div className="result-footer">
+        <div className="result-footer-inner">
           {isHost ? (
             <button type="button" className="btn btn-primary btn-lg w-full" onClick={onNextRound} disabled={busy}>
               {busy ? (
@@ -255,11 +264,11 @@ export function RoundResultsOverlay({
               {t('result.waitingHost', { name: host?.name ?? t('common.host') })}
             </div>
           )}
+          <p className="mt-2 text-center text-[10px] font-semibold text-[#7d7368]">
+            {outcome.matchEndReason === null ? t('result.carryOver') : ''}
+          </p>
         </div>
-        <p className="mt-2.5 text-center text-[10px] font-semibold text-[#7d7368]">
-          {outcome.matchEndReason === null ? t('result.carryOver') : ''}
-        </p>
-      </motion.div>
+      </div>
     </div>
   );
 }
@@ -314,13 +323,14 @@ export function MatchResultsOverlay({
       aria-label={t('match.complete')}
       data-testid="match-results"
     >
-      <div className="ambient-pattern" aria-hidden="true" />
-      <motion.div
-        className="result-inner relative z-10"
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: [0.2, 0.8, 0.2, 1] }}
-      >
+      <div className="result-scroll">
+        <div className="ambient-pattern" aria-hidden="true" />
+        <motion.div
+          className="result-inner relative z-10"
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: [0.2, 0.8, 0.2, 1] }}
+        >
         <OrnamentLine className="w-full max-w-[260px]" />
         <p className="eyebrow mt-2.5 text-center">{t('match.complete')}</p>
 
@@ -400,7 +410,10 @@ export function MatchResultsOverlay({
           </div>
         </section>
 
-        <div className="mt-4 flex w-full flex-col gap-2.5">
+        </motion.div>
+      </div>
+      <div className="result-footer">
+        <div className="result-footer-inner flex flex-col gap-2.5">
           {isHost ? (
             <>
               <button type="button" className="btn btn-primary btn-lg w-full" onClick={onPlayAgain} disabled={busy}>
@@ -427,11 +440,11 @@ export function MatchResultsOverlay({
               </button>
             </>
           )}
+          <div className="flex items-center justify-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.18em] text-[#6f665d]">
+            <Star size={10} className="text-[#c9a45c]" /> {t('brand.tagline')}
+          </div>
         </div>
-        <div className="mt-3 flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.18em] text-[#6f665d]">
-          <Star size={10} className="text-[#c9a45c]" /> {t('brand.tagline')}
-        </div>
-      </motion.div>
+      </div>
     </div>
   );
 }

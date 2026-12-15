@@ -114,7 +114,7 @@ describe('HTTP API and session security', () => {
     // /api/me/room uses the signed cookie and never exposes room internals.
     const me = await fetch(`${core.baseUrl}/api/me/room`, { headers: { Cookie: cookie } });
     expect(await me.json()).toEqual({
-      room: { code, phase: 'lobby', playerCount: 1, connectedCount: 1 },
+      room: { code, phase: 'lobby', playerCount: 1, maxPlayers: 4, connectedCount: 1 },
     });
     const anonymous = await fetch(`${core.baseUrl}/api/me/room`);
     expect(await anonymous.json()).toEqual({ room: null });
@@ -135,7 +135,7 @@ describe('HTTP API and session security', () => {
 });
 
 describe('validation, authorization and abuse resistance', () => {
-  it('validates malformed payloads, enforces host powers and rate-limits chat', async () => {
+  it('validates malformed payloads, enforces host powers and rate-limits event floods', async () => {
     core = await startTestCore({ rngInt: seededRandomInt(13) });
     const a = await TestClient.create(core.baseUrl);
     const b = await TestClient.create(core.baseUrl);
@@ -163,18 +163,6 @@ describe('validation, authorization and abuse resistance', () => {
       error: { code: 'BAD_REQUEST' },
     });
     expect(await raw(a, 'room:transferHost', { seat: '1' })).toMatchObject({
-      ok: false,
-      error: { code: 'BAD_REQUEST' },
-    });
-    expect(await raw(a, 'chat:quick', { quickId: 'hack', actionId: 'valid_id_2' })).toMatchObject({
-      ok: false,
-      error: { code: 'BAD_REQUEST' },
-    });
-    expect(await raw(a, 'reaction:send', { emoji: '💩', nonce: 'nonce_1234' })).toMatchObject({
-      ok: false,
-      error: { code: 'BAD_REQUEST' },
-    });
-    expect(await raw(a, 'reaction:send', { emoji: '🔥', nonce: '<script>' })).toMatchObject({
       ok: false,
       error: { code: 'BAD_REQUEST' },
     });
@@ -232,19 +220,13 @@ describe('validation, authorization and abuse resistance', () => {
     const bAfter = await b.waitForState((v) => v.players.length === 1 && v.players[0]!.isHost);
     expect(bAfter.players[0]!.name).toBe('Elona');
 
-    // Chat rate limit: burst capacity is 5 per guest.
-    const outcomes: Array<{ ok: boolean }> = [];
-    for (let i = 0; i < 12; i++) {
-      const result = await raw(b, 'chat:send', { text: `spam ${i}`, actionId: `spam_${i}_${Date.now()}` });
-      outcomes.push(result);
+    // Event flood limit: the per-guest token bucket (burst 50, ~8/s) starts rejecting.
+    const flood: Array<{ ok: boolean; error?: { code: string } }> = [];
+    for (let i = 0; i < 70; i++) {
+      flood.push((await raw(b, 'room:sync', {})) as { ok: boolean; error?: { code: string } });
     }
-    expect(outcomes.filter((o) => o.ok)).toHaveLength(5);
-    expect(outcomes.slice(5).every((o) => !o.ok)).toBe(true);
-    const limited = outcomes[5] as unknown as AckResult<never>;
-    expect(limited).toMatchObject({ error: { code: 'RATE_LIMITED' } });
-    await sleep(30);
-    const chatMessages = b.latest()!.chat.filter((m) => m.kind === 'text');
-    expect(chatMessages).toHaveLength(5);
+    expect(flood.some((o) => o.ok)).toBe(true);
+    expect(flood.some((o) => !o.ok && o.error?.code === 'RATE_LIMITED')).toBe(true);
 
     // Server is alive and healthy after the abuse.
     const health = (await (await fetch(`${core.baseUrl}/api/health`)).json()) as { status: string; rooms: number };
@@ -275,12 +257,13 @@ describe('validation, authorization and abuse resistance', () => {
     expect(b1.latest()!.players.map((p) => p.name)).toEqual(['Ardit', 'Vjosa']);
     expect(a1.latest()!.players.map((p) => p.name)).toEqual(['Alban', 'Elona']);
 
-    // Chat in room A never reaches room B.
-    await a1.chat('secret-from-room-a');
-    await a2.waitForState((v) => v.chat.some((m) => m.kind === 'text' && m.text === 'secret-from-room-a'));
+    // State changes in room A never reach or mutate room B.
+    const versionB = b1.latest()!.version;
+    await a2.setReady(true);
+    await a1.waitForState((v) => v.players.find((p) => p.seat === 1)!.ready === true);
     await sleep(50);
-    expect(JSON.stringify(b1.latest())).not.toContain('secret-from-room-a');
-    expect(JSON.stringify(b2.latest())).not.toContain('secret-from-room-a');
+    expect(b1.latest()!.version).toBe(versionB);
+    expect(b1.latest()!.players.every((p) => !p.ready)).toBe(true);
     expect(JSON.stringify(a2.latest())).not.toContain(roomB.code);
 
     // Stats reflect real data: four connected guests, two rooms, no active game.

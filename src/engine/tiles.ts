@@ -1,10 +1,10 @@
 import {
   MAX_NUMBER,
   MIN_NUMBER,
-  SEAT_COUNT,
-  SEATS,
   TILE_COLORS,
+  activeSeats,
   type FalseJokerTile,
+  type PlayerCount,
   type NumberTile,
   type Seat,
   type Tile,
@@ -112,21 +112,35 @@ export function isIndicatorTile(tile: Tile, indicator: Pick<NumberTile, 'color' 
 export interface DealResult {
   indicator: NumberTile;
   okey: TileFace;
-  hands: [Tile[], Tile[], Tile[], Tile[]];
+  hands: Tile[][];
   stock: Tile[];
 }
 
 /**
- * Deals a shuffled 106-tile deck.
+ * Deals a shuffled 106-tile deck for 2, 3 or 4 active players.
  *
+ * ILLYRIAN OKEY's documented multi-table adaptation keeps the authentic
+ * Classic Okey hand structure identically for every table size:
  * - The first numbered tile from the top becomes the face-up indicator; the
  *   indicator never enters the stock. (Uniformly random among the 104 numbered tiles.)
- * - The starting player receives 15 tiles, the others 14 each, dealt in turn order.
- * - The remaining 48 tiles form the draw stock (top = index 0).
+ * - The starting player receives 15 tiles; every other active player receives 14.
+ * - The remaining tiles form the draw stock (top = index 0):
+ *   4 players → 48 stock, 3 players → 62 stock, 2 players → 76 stock.
  *
- * Every one of the 106 tiles is always accounted for: 15 + 14×3 + 1 + 48 = 106.
+ * Every one of the 106 tiles is always accounted for:
+ * 1 indicator + 15 + 14×(players−1) + stock = 106.
  */
-export function dealRound(deck: readonly Tile[], starterSeat: Seat): DealResult {
+export function dealRound(
+  deck: readonly Tile[],
+  starterSeat: Seat,
+  playerCount: PlayerCount = 4,
+): DealResult {
+  if (playerCount !== 2 && playerCount !== 3 && playerCount !== 4) {
+    throw new Error(`Unsupported player count: ${String(playerCount)}`);
+  }
+  if (starterSeat < 0 || starterSeat >= playerCount) {
+    throw new Error(`Starter seat ${starterSeat} is not active for ${playerCount} players.`);
+  }
   if (deck.length !== FULL_DECK_SIZE) {
     throw new Error(`A deck must contain exactly ${FULL_DECK_SIZE} tiles.`);
   }
@@ -143,10 +157,10 @@ export function dealRound(deck: readonly Tile[], starterSeat: Seat): DealResult 
   const remaining = deck.filter((_, index) => index !== indicatorIndex);
   const okey = okeyFaceFromIndicator(indicator);
 
-  const hands: [Tile[], Tile[], Tile[], Tile[]] = [[], [], [], []];
+  const hands: Tile[][] = Array.from({ length: playerCount }, () => []);
   let cursor = 0;
-  for (let offset = 0; offset < SEAT_COUNT; offset++) {
-    const seat = ((starterSeat + offset) % SEAT_COUNT) as Seat;
+  for (let offset = 0; offset < playerCount; offset++) {
+    const seat = ((starterSeat + offset) % playerCount) as Seat;
     const count = offset === 0 ? 15 : 14;
     hands[seat] = remaining.slice(cursor, cursor + count);
     cursor += count;
@@ -156,7 +170,7 @@ export function dealRound(deck: readonly Tile[], starterSeat: Seat): DealResult 
   return { indicator, okey, hands, stock };
 }
 
-/** All four seats in turn order starting from `starterSeat`. */
-export function turnOrderFrom(startSeat: Seat): Seat[] {
-  return SEATS.map((_, offset) => ((startSeat + offset) % SEAT_COUNT) as Seat);
+/** Active seats in turn order starting from `startSeat`. */
+export function turnOrderFrom(startSeat: Seat, playerCount: PlayerCount = 4): Seat[] {
+  return activeSeats(playerCount).map((_, offset) => ((startSeat + offset) % playerCount) as Seat);
 }

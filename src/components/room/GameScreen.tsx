@@ -1,36 +1,23 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownToLine,
+  BetweenHorizontalEnd,
   BookOpen,
   Check,
   ChevronRight,
   Copy,
-  Hash,
   Hand,
-  Layers,
+  Hash,
   LogOut,
   Menu as MenuIcon,
-  MessageCircle,
   Palette,
   Settings,
-  SmilePlus,
-  Volume2,
-  VolumeX,
   WifiOff,
 } from 'lucide-react';
-import type {
-  AckResult,
-  ChatMessage,
-  ClientToServerEvents,
-  QuickChatId,
-  ReactionEmoji,
-  ReactionEvent,
-  RoomView,
-} from '../../shared/protocol';
-import { REACTION_EMOJIS } from '../../shared/protocol';
+import type { AckResult, ClientToServerEvents, RoomView } from '../../shared/protocol';
 import { useApp } from '../providers/AppProvider';
 import { Avatar } from '../ui/Avatar';
 import { ConfirmDialog, Sheet } from '../ui/Sheet';
@@ -38,11 +25,10 @@ import { SettingsPanel } from '../settings/SettingsPanel';
 import { QuickRules } from '../rules/Rules';
 import { OpponentChip } from '../game/OpponentChip';
 import { CenterTable } from '../game/CenterTable';
-import { TileRack } from '../game/TileRack';
-import { ChatPanel, systemText } from '../game/ChatPanel';
+import { TileRack, type RackEntry } from '../game/TileRack';
 import { MatchResultsOverlay, RoundResultsOverlay } from '../game/Results';
 import { physicalTileLabel } from '../game/Tile';
-import { useCountdown, useElementHeight, useLatest, useMediaQuery } from '../../lib/hooks';
+import { useCountdown, useMediaQuery } from '../../lib/hooks';
 import { useRackOrder } from '../../lib/useRackOrder';
 import { gameSocket, newActionId } from '../../lib/socket';
 import { errorMessageKey } from '../../lib/i18n';
@@ -52,26 +38,22 @@ type ActionKind = 'draw' | 'take' | 'discard' | 'pass' | 'next' | 'playAgain' | 
 
 export function GameScreen({
   view,
-  reactions,
   onLeave,
 }: {
   view: RoomView;
-  reactions: ReactionEvent[];
   onLeave: () => Promise<boolean>;
 }) {
-  const { t, prefs, updatePrefs, connection, toast, playSound, haptic } = useApp();
+  const { t, prefs, connection, toast, playSound, haptic } = useApp();
   const round = view.round;
   const youSeat = view.youSeat;
+  const playerCount = view.settings.playerCount;
 
-  // Per-round state (this component is keyed by room + round number by RoomClient).
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<ActionKind>(null);
   const actionBusyRef = useRef<ActionKind>(null);
   const [dropActive, setDropActive] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
-  const chatOpenRef = useLatest(chatOpen);
-  const [unread, setUnread] = useState(0);
-  const [reactionOpen, setReactionOpen] = useState(false);
+  const [groupMode, setGroupMode] = useState(false);
+  const [rackEntry, setRackEntry] = useState<RackEntry | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -79,13 +61,19 @@ export function GameScreen({
   const [leaving, setLeaving] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const discardDropRef = useRef<HTMLButtonElement | null>(null);
-  const [dockRef, dockHeight] = useElementHeight<HTMLDivElement>();
   const landscape = useMediaQuery('(orientation: landscape) and (max-height: 600px)');
 
   const hand = round?.hand ?? [];
   const okey = round?.okey ?? { color: 'red' as const, number: 1 };
 
-  const { mode: sortMode, setMode: setSortMode, reorderTo, orderedTiles } = useRackOrder({
+  const {
+    mode: sortMode,
+    setMode: setSortMode,
+    reorderTo,
+    orderedTiles,
+    breakBefore,
+    toggleBreakBefore,
+  } = useRackOrder({
     roomCode: view.code,
     roundNumber: round?.roundNumber ?? 1,
     seat: youSeat,
@@ -96,7 +84,6 @@ export function GameScreen({
 
   const playersBySeat = useMemo(() => new Map(view.players.map((p) => [p.seat, p])), [view.players]);
   const me = playersBySeat.get(youSeat);
-  const host = view.players.find((p) => p.isHost);
 
   const secondsLeft = useCountdown(
     round && round.phase !== 'round-over' && view.phase === 'active' ? round.turnDeadline : null,
@@ -119,15 +106,20 @@ export function GameScreen({
       if (!result.ok) {
         toast(t(errorMessageKey(result.error.code)), 'error');
         playSound('error');
+        haptic([12, 30, 12]);
       }
       return result;
     },
-    [toast, t, playSound],
+    [toast, t, playSound, haptic],
   );
 
-  // Clear selection when it is no longer your turn or the tile disappeared.
+  // Selection is only meaningful while it is your own turn.
   useEffect(() => {
-    if (!isMyTurn) setSelectedId(null);
+    if (!isMyTurn) {
+      setSelectedId(null);
+      setGroupMode(false);
+      setDropActive(false);
+    }
   }, [isMyTurn, round?.turnSeat]);
 
   useEffect(() => {
@@ -138,18 +130,17 @@ export function GameScreen({
 
   useEffect(() => {
     if (overlayRound || overlayMatch) {
-      setChatOpen(false);
-      setReactionOpen(false);
+      setGroupMode(false);
       setDropActive(false);
     }
   }, [overlayRound, overlayMatch]);
 
   // -----------------------------------------------------------------------
-  // Sound & toast cues driven by state updates
+  // Smart feedback driven by state changes
   // -----------------------------------------------------------------------
   const prevTurnRef = useRef<{ turnSeat: number; phase: string } | null>(null);
   const prevMoveSeqRef = useRef<number | null>(null);
-  const lastChatIdRef = useRef<string | null>(null);
+  const lastAnimatedSeqRef = useRef<number | null>(round?.lastMove?.seq ?? null);
 
   useEffect(() => {
     if (!round) return;
@@ -160,7 +151,6 @@ export function GameScreen({
     const moveSeq = round.lastMove?.seq ?? null;
 
     if (prevTurn === null) {
-      // Initial mount of a round: announce your turn softly.
       if (myActiveTurn) {
         const timer = window.setTimeout(() => playSound('turn'), 260);
         prevTurnRef.current = { turnSeat: round.turnSeat, phase };
@@ -177,8 +167,7 @@ export function GameScreen({
         if (move.seat !== youSeat) {
           if (move.kind === 'draw') playSound('draw');
           else if (move.kind === 'take-discard') playSound('take');
-          else if (move.kind === 'discard') playSound('discard');
-          else if (move.kind === 'pass') playSound('discard');
+          else if (move.kind === 'discard' || move.kind === 'pass') playSound('discard');
         }
       }
     }
@@ -187,59 +176,38 @@ export function GameScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [round?.turnSeat, round?.phase, round?.lastMove?.seq, view.phase]);
 
+  // Animate a newly drawn / taken tile flying from the stock or discard pile into the rack (own moves only).
   useEffect(() => {
-    const chat = view.chat;
-    const lastId = chat[chat.length - 1]?.id ?? null;
-    if (lastChatIdRef.current === null) {
-      lastChatIdRef.current = lastId;
+    if (!round?.lastMove) return;
+    const seq = round.lastMove.seq;
+    if (seq === lastAnimatedSeqRef.current) return;
+    lastAnimatedSeqRef.current = seq;
+    const move = round.lastMove;
+    if (move.seat !== youSeat || !round.drawnTileId) return;
+    if (move.kind === 'draw') {
+      setRackEntry({ tileId: round.drawnTileId, source: 'stock' });
+    } else if (move.kind === 'take-discard' && move.tile?.id === round.drawnTileId) {
+      setRackEntry({ tileId: round.drawnTileId, source: 'discard' });
+    } else {
       return;
     }
-    if (lastId === lastChatIdRef.current) return;
-    const previousIndex = chat.findIndex((m) => m.id === lastChatIdRef.current);
-    const fresh: ChatMessage[] = previousIndex === -1 ? chat.slice(-1) : chat.slice(previousIndex + 1);
-    lastChatIdRef.current = lastId;
-    let unreadAdd = 0;
-    for (const message of fresh) {
-      if (message.kind === 'system') {
-        // Connection & seat notices as subtle toasts (avoid spamming on initial sync).
-        if (
-          message.event.type === 'disconnected' ||
-          message.event.type === 'reconnected' ||
-          message.event.type === 'host-changed' ||
-          message.event.type === 'kicked' ||
-          message.event.type === 'match-abandoned'
-        ) {
-          toast(systemText(message.event, t), 'info');
-        }
-        continue;
-      }
-      if (message.seat === youSeat) continue;
-      if (!chatOpenRef.current) unreadAdd += 1;
-      if (message.kind === 'quick') playSound('quick');
-      else playSound('message');
-      if (message.kind === 'quick') {
-        // Quick chat is also shown as a light toast so it is visible without opening chat.
-        toast(`${message.name}: ${t(`quick.${message.quickId}`)}`, 'info');
-      }
-    }
-    if (unreadAdd > 0) setUnread((n) => n + unreadAdd);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view.chat]);
+    const timer = window.setTimeout(() => setRackEntry(null), 1100);
+    return () => window.clearTimeout(timer);
+  }, [round?.lastMove, round?.drawnTileId, youSeat]);
 
   // -----------------------------------------------------------------------
   // Gameplay handlers
   // -----------------------------------------------------------------------
   if (!round || !me) {
     return (
-      <main className="game-screen" data-orientation={landscape ? 'landscape' : 'portrait'}>
+      <main className="game-screen" data-orientation={landscape ? 'landscape' : 'portrait'} data-count={playerCount}>
         <div className="flex h-full items-center justify-center text-[#a79c8e]">{t('common.loading')}</div>
       </main>
     );
   }
 
   const topDiscard = round.discards.length > 0 ? round.discards[round.discards.length - 1]! : null;
-  const lockedTileId =
-    round.phase === 'awaiting-discard' && round.drawnFromDiscard ? round.drawnTileId : null;
+  const lockedTileId = round.phase === 'awaiting-discard' && round.drawnFromDiscard ? round.drawnTileId : null;
   const canDiscardNow =
     isMyTurn && (round.phase === 'awaiting-discard' || round.phase === 'awaiting-first-discard');
   const selectedTile = selectedId ? round.hand.find((tile) => tile.id === selectedId) ?? null : null;
@@ -250,11 +218,12 @@ export function GameScreen({
     isMyTurn &&
     round.phase === 'awaiting-draw' &&
     topDiscard !== null &&
-    topDiscard.bySeat === ((youSeat + 3) % 4) &&
+    topDiscard.bySeat === ((youSeat + playerCount - 1) % playerCount) &&
     actionBusy === null;
   const canPassNow = isMyTurn && round.phase === 'awaiting-draw' && round.stockCount === 0 && actionBusy === null;
 
   const selectTile = (tileId: string) => {
+    if (groupMode) return;
     haptic(5);
     setSelectedId((prev) => {
       const next = prev === tileId ? null : tileId;
@@ -293,6 +262,7 @@ export function GameScreen({
       haptic(12);
       setSelectedId(null);
       setDropActive(false);
+      setGroupMode(false);
     }
   };
 
@@ -349,52 +319,6 @@ export function GameScreen({
     return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
   };
 
-  // -----------------------------------------------------------------------
-  // Chat & reactions
-  // -----------------------------------------------------------------------
-  const sendChat = async (text: string): Promise<boolean> => {
-    const res = await gameSocket.request('chat:send', { text, actionId: newActionId() });
-    if (!res.ok) {
-      toast(t(errorMessageKey(res.error.code)), 'error');
-      playSound('error');
-      return false;
-    }
-    playSound('message');
-    return true;
-  };
-
-  const sendQuick = async (quickId: QuickChatId) => {
-    const res = await gameSocket.request('chat:quick', { quickId, actionId: newActionId() });
-    if (!res.ok) {
-      toast(t(errorMessageKey(res.error.code)), 'error');
-      playSound('error');
-      return;
-    }
-    playSound('quick');
-  };
-
-  const sendReaction = async (emoji: ReactionEmoji) => {
-    const nonce = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4);
-    setReactionOpen(false);
-    haptic(8);
-    const res = await gameSocket.request('reaction:send', { emoji, nonce });
-    if (!res.ok) {
-      toast(t(errorMessageKey(res.error.code)), 'error');
-      playSound('error');
-    } else {
-      playSound('reaction');
-    }
-  };
-
-  const openChat = () => {
-    setReactionOpen(false);
-    setChatOpen((open) => {
-      const next = !open;
-      if (next) setUnread(0);
-      return next;
-    });
-  };
-
   const copyInvite = async () => {
     const url = inviteUrlFor(view.code);
     const ok = await copyText(url);
@@ -407,59 +331,53 @@ export function GameScreen({
     }
   };
 
-  // -----------------------------------------------------------------------
-  // Turn status & layout helpers
-  // -----------------------------------------------------------------------
-  const currentPlayer = playersBySeat.get(round.turnSeat);
-  let statusText: string;
-  if (round.phase === 'round-over' || view.phase !== 'active') {
-    statusText = t('game.statusRoundOver');
-  } else if (round.turnSeat === youSeat) {
-    statusText =
-      round.phase === 'awaiting-first-discard'
-        ? t('game.statusYourFirst')
-        : round.phase === 'awaiting-draw'
-          ? t('game.statusYourDraw')
-          : t('game.statusYourDiscard');
-  } else {
-    const name = currentPlayer?.name ?? t('common.player');
-    if (currentPlayer && !currentPlayer.connected) {
-      statusText =
-        secondsLeft !== null
-          ? t('game.offlineWaiting', { name, time: formatCountdown(secondsLeft) })
-          : t('game.offlineNoDeadline', { name });
-    } else if (round.phase === 'awaiting-discard') {
-      statusText = t('game.statusOtherDiscard', { name });
-    } else {
-      statusText = t('game.statusOtherDraw', { name });
+  const toggleGroups = () => {
+    const next = !groupMode;
+    if (next) {
+      if (sortMode !== 'manual') setSortMode('manual');
+      toast(t('game.groupModeOn'), 'info');
+      haptic(6);
     }
-  }
+    setGroupMode(next);
+    setSelectedId(null);
+  };
 
-  const rightSeat = ((youSeat + 1) % 4) as 0 | 1 | 2 | 3;
-  const acrossSeat = ((youSeat + 2) % 4) as 0 | 1 | 2 | 3;
-  const leftSeat = ((youSeat + 3) % 4) as 0 | 1 | 2 | 3;
-  const rightPlayer = playersBySeat.get(rightSeat);
-  const acrossPlayer = playersBySeat.get(acrossSeat);
-  const leftPlayer = playersBySeat.get(leftSeat);
+  // -----------------------------------------------------------------------
+  // Opponent positions for 2, 3 or 4 players
+  // Turn order is counterclockwise: next player sits on the right, previous on the left.
+  // -----------------------------------------------------------------------
+  const nextSeat = ((youSeat + 1) % playerCount) as 0 | 1 | 2 | 3;
+  const prevSeat = ((youSeat + playerCount - 1) % playerCount) as 0 | 1 | 2 | 3;
+  const rightSeat = playerCount >= 3 ? nextSeat : null;
+  const leftSeat = playerCount >= 3 ? prevSeat : null;
+  const acrossSeat = playerCount === 2 ? nextSeat : playerCount === 4 ? (((youSeat + 2) % 4) as 0 | 1 | 2 | 3) : null;
+  const rightPlayer = rightSeat !== null ? playersBySeat.get(rightSeat) : undefined;
+  const leftPlayer = leftSeat !== null ? playersBySeat.get(leftSeat) : undefined;
+  const acrossPlayer = acrossSeat !== null ? playersBySeat.get(acrossSeat) : undefined;
 
-  // Discard hint content
+  const currentPlayer = playersBySeat.get(round.turnSeat);
+  const waitingName = currentPlayer?.name ?? t('common.player');
+  const waitingText = !interactive
+    ? t('game.winnerBanner')
+    : currentPlayer && !currentPlayer.connected
+      ? secondsLeft !== null
+        ? t('game.offlineWaiting', { name: waitingName, time: formatCountdown(secondsLeft) })
+        : t('game.offlineNoDeadline', { name: waitingName })
+      : t('game.waitingOther', { name: waitingName });
+
   let discardHintText: string;
-  if (selectedLocked) discardHintText = t('game.lockedHint');
+  if (groupMode) discardHintText = t('game.groupModeOn');
+  else if (selectedLocked) discardHintText = t('game.lockedHint');
   else if (!selectedTile) discardHintText = t('game.selectHint');
   else discardHintText = physicalTileLabel(selectedTile, okey, t);
-
-  // Action hint for opponent's turn
-  const waitingName = currentPlayer?.name ?? t('common.player');
-  const actionWaitingText =
-    currentPlayer && !currentPlayer.connected && secondsLeft !== null
-      ? t('game.offlineWaiting', { name: waitingName, time: formatCountdown(secondsLeft) })
-      : t('game.waitingOther', { name: waitingName });
+  const selectedMiniTile = selectedTile && !selectedLocked ? selectedTile : null;
 
   return (
     <main
       className="game-screen"
       data-orientation={landscape ? 'landscape' : 'portrait'}
-      style={{ ['--dock-h' as string]: `${dockHeight || 214}px` }}
+      data-count={playerCount}
+      data-round={round.roundNumber}
     >
       {/* Top bar */}
       <header className="game-top">
@@ -467,99 +385,93 @@ export function GameScreen({
           type="button"
           className="icon-btn !h-9 !w-9 !rounded-xl"
           aria-label={t('game.menu')}
-          onClick={() => {
-            setReactionOpen(false);
-            setMenuOpen(true);
-          }}
+          onClick={() => setMenuOpen(true)}
         >
           <MenuIcon size={17} />
         </button>
 
         <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-          <span className="truncate rounded-full border border-[#c9a45c]/22 bg-black/25 px-2 py-[4px] text-[9px] font-extrabold tracking-[0.1em] text-[#c9a45c]">
-            {view.code}
+          <span className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-[#c9a45c]">
+            {t('common.round')}
           </span>
-          <span className="font-display whitespace-nowrap text-[18px] font-semibold leading-none text-[#f4ead9]">
-            {t('game.round', { n: round.roundNumber })}
-          </span>
-          <span aria-hidden="true" className="hidden h-3 w-px bg-[#c9a45c]/25 xs:block" />
-          <span className="hidden items-center gap-1 text-[10px] font-bold text-[#a79c8e] xs:inline-flex">
-            <Layers size={11} className="text-[#c9a45c]" /> {me.score} {t('common.pts')}
+          <span className="font-sans text-[19px] font-extrabold leading-none tracking-[-0.01em] text-[#f4ead9]">
+            {round.roundNumber}
           </span>
         </div>
 
         <button
           type="button"
-          className="icon-btn relative !h-9 !w-9 !rounded-xl"
-          aria-label={chatOpen ? t('game.closeChat') : t('game.openChat')}
-          aria-expanded={chatOpen}
-          onClick={openChat}
+          className="icon-btn !h-9 !w-9 !rounded-xl"
+          aria-label={t('rulesQuick.title')}
+          onClick={() => setRulesOpen(true)}
         >
-          <MessageCircle size={17} />
-          {unread > 0 && !chatOpen && (
-            <span className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full border border-[#4a1016] bg-[#d0202e] px-1 text-[9px] font-extrabold text-white">
-              {unread > 9 ? '9+' : unread}
-            </span>
-          )}
+          <BookOpen size={16} />
         </button>
       </header>
 
       {/* Left opponent (previous player) */}
       <div className="game-left">
-        {leftPlayer && (
+        {leftSeat !== null && leftPlayer && (
           <OpponentChip
             player={leftPlayer}
             side="side"
             active={interactive && round.turnSeat === leftSeat}
-            tileCount={round.handCounts[leftSeat]}
+            tileCount={round.handCounts[leftSeat] ?? 0}
           />
         )}
       </div>
 
-      {/* Center cluster: across opponent + table */}
+      {/* Center cluster: across opponent (2P / 4P) + table */}
       <div className="game-cluster">
-        {acrossPlayer && (
+        {acrossSeat !== null && acrossPlayer && (
           <OpponentChip
             player={acrossPlayer}
             side="across"
             active={interactive && round.turnSeat === acrossSeat}
-            tileCount={round.handCounts[acrossSeat]}
+            tileCount={round.handCounts[acrossSeat] ?? 0}
           />
         )}
         <CenterTable
           round={round}
           canDraw={canDrawNow}
           canTake={canTakeNow}
+          canDiscard={canDiscardNow && !groupMode && actionBusy === null}
+          discardReady={Boolean(selectedTile) && !selectedLocked}
           onDraw={handleDraw}
           onTake={handleTakeDiscard}
           discardDropRef={discardDropRef}
           dropActive={dropActive && canDiscardNow}
-          statusText={statusText}
-          statusMine={isMyTurn}
         />
       </div>
 
       {/* Right opponent (next player) */}
       <div className="game-right">
-        {rightPlayer && (
+        {rightSeat !== null && rightPlayer && (
           <OpponentChip
             player={rightPlayer}
             side="side"
             active={interactive && round.turnSeat === rightSeat}
-            tileCount={round.handCounts[rightSeat]}
+            tileCount={round.handCounts[rightSeat] ?? 0}
           />
         )}
       </div>
 
-      {/* Bottom dock: own row, rack, action bar */}
-      <div className="game-dock" ref={dockRef}>
+      {/* Bottom dock: own row, physical rack, contextual action bar */}
+      <div className="game-dock">
         <div className="game-own-row" data-active={isMyTurn ? 'true' : 'false'}>
           <div className="own-identity">
             <Avatar avatarId={me.avatarId} size={landscape ? 20 : 24} />
             <span className="own-name">{me.name}</span>
-            <span className="own-score">
-              {me.score} {t('common.pts')}
-            </span>
+            {isMyTurn ? (
+              <span className="own-turn-pill">
+                <span className="turn-dot" />
+                {t('game.yourTurnPill')}
+              </span>
+            ) : (
+              <span className="own-score">
+                {me.score} {t('common.pts')}
+              </span>
+            )}
           </div>
           <div className="sort-controls" role="group" aria-label={t('settings.sort')}>
             <button
@@ -569,12 +481,14 @@ export function GameScreen({
               aria-pressed={sortMode === 'color'}
               aria-label={t('game.sortColorAria')}
               onClick={() => {
+                setGroupMode(false);
                 setSortMode('color');
                 haptic(5);
                 playSound('tap');
               }}
             >
-              <Palette size={11} /> {t('game.sortColor')}
+              <Palette size={12} />
+              <span className="sort-label">{t('game.sortColor')}</span>
             </button>
             <button
               type="button"
@@ -583,26 +497,43 @@ export function GameScreen({
               aria-pressed={sortMode === 'number'}
               aria-label={t('game.sortNumberAria')}
               onClick={() => {
+                setGroupMode(false);
                 setSortMode('number');
                 haptic(5);
                 playSound('tap');
               }}
             >
-              <Hash size={11} /> {t('game.sortNumber')}
+              <Hash size={12} />
+              <span className="sort-label">{t('game.sortNumber')}</span>
             </button>
             <button
               type="button"
               className="sort-btn"
-              data-active={sortMode === 'manual' ? 'true' : 'false'}
-              aria-pressed={sortMode === 'manual'}
+              data-active={sortMode === 'manual' && !groupMode ? 'true' : 'false'}
+              aria-pressed={sortMode === 'manual' && !groupMode}
               aria-label={t('game.sortManualAria')}
               onClick={() => {
+                setGroupMode(false);
                 setSortMode('manual');
                 haptic(5);
                 playSound('tap');
               }}
             >
-              <Hand size={11} /> {t('game.sortManual')}
+              <Hand size={12} />
+              <span className="sort-label">{t('game.sortManual')}</span>
+            </button>
+            <button
+              type="button"
+              className="sort-btn sort-btn-groups"
+              data-active={groupMode ? 'true' : 'false'}
+              data-icon-only="true"
+              aria-pressed={groupMode}
+              aria-label={t('game.groupsAria')}
+              title={t('game.groups')}
+              onClick={toggleGroups}
+            >
+              <BetweenHorizontalEnd size={12} />
+              <span className="sort-label">{t('game.groups')}</span>
             </button>
           </div>
         </div>
@@ -614,8 +545,16 @@ export function GameScreen({
           drawnTileId={round.drawnTileId}
           lockedTileId={lockedTileId}
           singleRow={landscape}
+          groupMode={groupMode}
+          breakBefore={breakBefore}
+          entry={rackEntry}
+          activeGlow={isMyTurn}
           canDropTile={(tileId) =>
-            canDiscardNow && tileId !== lockedTileId && round.hand.some((tile) => tile.id === tileId) && actionBusy === null
+            canDiscardNow &&
+            !groupMode &&
+            tileId !== lockedTileId &&
+            round.hand.some((tile) => tile.id === tileId) &&
+            actionBusy === null
           }
           isPointOverDiscard={checkPointOverDiscard}
           onSelect={selectTile}
@@ -623,166 +562,167 @@ export function GameScreen({
           onDropDiscard={(tileId) => void handleDiscard(tileId)}
           onDiscardHover={(active) => setDropActive(active)}
           onDragStart={() => {
-            setReactionOpen(false);
             if (selectedId) setSelectedId(null);
           }}
+          onToggleBreak={(tileId) => toggleBreakBefore(tileId)}
+          onBreakLimit={() => toast(t('game.groupLimit'), 'error')}
         />
 
         <div className="game-action-bar">
-          {isMyTurn && round.phase === 'awaiting-draw' ? (
-            round.stockCount > 0 ? (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-primary action-btn !text-[13.5px]"
-                  onClick={handleDraw}
-                  disabled={!canDrawNow}
-                >
-                  <ArrowDownToLine size={16} />
-                  {t('game.drawTile')}
-                  <span className="action-btn-sub">· {round.stockCount}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary action-btn !text-[13.5px]"
-                  onClick={handleTakeDiscard}
-                  disabled={!canTakeNow || !topDiscard}
-                >
-                  {topDiscard ? (
-                    <span className="action-mini-tile" data-color={isWild(topDiscard.tile, okey) ? okey.color : topDiscard.tile.kind === 'number' ? topDiscard.tile.color : okey.color}>
-                      {isWild(topDiscard.tile, okey) ? okey.number : topDiscard.tile.kind === 'number' ? topDiscard.tile.number : okey.number}
-                    </span>
-                  ) : (
-                    <Layers size={15} />
-                  )}
-                  {t('game.takeDiscard')}
-                </button>
-              </>
-            ) : (
-              <>
-                {topDiscard && (
-                  <button
-                    type="button"
-                    className="btn btn-primary action-btn !text-[13.5px]"
-                    onClick={handleTakeDiscard}
-                    disabled={!canTakeNow}
-                  >
-                    <span className="action-mini-tile" data-color={topDiscard.tile.kind === 'number' ? topDiscard.tile.color : okey.color}>
-                      {topDiscard.tile.kind === 'number' ? (isWild(topDiscard.tile, okey) ? okey.number : topDiscard.tile.number) : okey.number}
-                    </span>
-                    {t('game.takeDiscard')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-secondary action-btn !text-[13.5px]"
-                  onClick={handlePass}
-                  disabled={!canPassNow}
-                >
-                  {t('game.endRound')}
-                </button>
-              </>
-            )
-          ) : isMyTurn &&
-            (round.phase === 'awaiting-first-discard' || round.phase === 'awaiting-discard') ? (
-            <>
-              <div
-                className="action-hint"
-                data-locked={selectedLocked ? 'true' : 'false'}
-                aria-live="polite"
+          <AnimatePresence mode="wait" initial={false}>
+            {isMyTurn && round.phase === 'awaiting-draw' ? (
+              <motion.div
+                key={`draw-${round.stockCount === 0 ? 'empty' : 'stock'}`}
+                className="action-row"
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16 }}
               >
-                {selectedTile && !selectedLocked && (
-                  <span
-                    className="action-mini-tile"
-                    data-color={selectedTile.kind === 'number' ? (isWild(selectedTile, okey) ? okey.color : selectedTile.color) : okey.color}
-                  >
-                    {selectedTile.kind === 'number' ? selectedTile.number : okey.number}
-                  </span>
-                )}
-                <span className="line-clamp-2 min-w-0">{discardHintText}</span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary action-btn !flex-none !px-5 !text-[13.5px]"
-                onClick={() => selectedId && void handleDiscard(selectedId)}
-                disabled={discardDisabled}
-              >
-                {t('game.discardTile')}
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="action-hint" aria-live="polite">
-                {currentPlayer && !currentPlayer.connected ? (
-                  <WifiOff size={14} className="shrink-0 text-[#e3a2a2]" />
+                {round.stockCount > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary action-btn"
+                      onClick={handleDraw}
+                      disabled={!canDrawNow}
+                    >
+                      <ArrowDownToLine size={16} />
+                      {t('game.drawTile')}
+                      <span className="action-btn-sub">· {round.stockCount}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary action-btn"
+                      onClick={handleTakeDiscard}
+                      disabled={!canTakeNow || !topDiscard}
+                    >
+                      {topDiscard ? (
+                        <span
+                          className="action-mini-tile"
+                          data-color={
+                            isWild(topDiscard.tile, okey)
+                              ? okey.color
+                              : topDiscard.tile.kind === 'number'
+                                ? topDiscard.tile.color
+                                : okey.color
+                          }
+                        >
+                          {topDiscard.tile.kind === 'number'
+                            ? isWild(topDiscard.tile, okey)
+                              ? okey.number
+                              : topDiscard.tile.number
+                            : okey.number}
+                        </span>
+                      ) : (
+                        <Hand size={15} />
+                      )}
+                      {t('game.takeDiscard')}
+                    </button>
+                  </>
                 ) : (
-                  <span className="turn-dot shrink-0 !h-1.5 !w-1.5 !bg-[#e6cc93]" />
+                  <>
+                    {topDiscard && (
+                      <button
+                        type="button"
+                        className="btn btn-primary action-btn"
+                        onClick={handleTakeDiscard}
+                        disabled={!canTakeNow}
+                      >
+                        <span
+                          className="action-mini-tile"
+                          data-color={topDiscard.tile.kind === 'number' ? topDiscard.tile.color : okey.color}
+                        >
+                          {topDiscard.tile.kind === 'number'
+                            ? isWild(topDiscard.tile, okey)
+                              ? okey.number
+                              : topDiscard.tile.number
+                            : okey.number}
+                        </span>
+                        {t('game.takeDiscard')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary action-btn"
+                      onClick={handlePass}
+                      disabled={!canPassNow}
+                    >
+                      {t('game.endRound')}
+                    </button>
+                  </>
                 )}
-                <span className="truncate">
-                  {round.phase === 'round-over' || view.phase !== 'active' ? statusText : actionWaitingText}
-                </span>
-              </div>
-              {round.phase !== 'round-over' && view.phase === 'active' && (
-                <div className="relative">
+              </motion.div>
+            ) : isMyTurn && (round.phase === 'awaiting-first-discard' || round.phase === 'awaiting-discard') ? (
+              <motion.div
+                key="discard"
+                className="action-row"
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16 }}
+              >
+                <div className="action-hint" data-locked={selectedLocked ? 'true' : 'false'} aria-live="polite">
+                  {selectedMiniTile && (
+                    <span
+                      className="action-mini-tile"
+                      data-color={
+                        isWild(selectedMiniTile, okey)
+                          ? okey.color
+                          : selectedMiniTile.kind === 'number'
+                            ? selectedMiniTile.color
+                            : okey.color
+                      }
+                    >
+                      {selectedMiniTile.kind === 'number' ? selectedMiniTile.number : okey.number}
+                    </span>
+                  )}
+                  <span className="line-clamp-2 min-w-0">{discardHintText}</span>
+                </div>
+                {groupMode ? (
                   <button
                     type="button"
-                    className="icon-btn !h-[46px] !w-[46px] !rounded-[14px]"
-                    aria-label={t('game.reactAria')}
-                    aria-expanded={reactionOpen}
-                    onClick={() => setReactionOpen((open) => !open)}
+                    className="btn btn-gold action-btn !flex-none !px-5"
+                    onClick={toggleGroups}
                   >
-                    <SmilePlus size={19} />
+                    <Check size={16} />
+                    {t('common.done')}
                   </button>
-                  {reactionOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-20"
-                        aria-hidden="true"
-                        onClick={() => setReactionOpen(false)}
-                      />
-                      <div className="reaction-pop" role="group" aria-label={t('game.reactions')}>
-                        {REACTION_EMOJIS.map((emoji) => (
-                          <button
-                            key={emoji}
-                            type="button"
-                            aria-label={t('game.reactWith', { emoji })}
-                            onClick={() => void sendReaction(emoji)}
-                          >
-                            {emoji}
-                          </button>
-                        ))}
-                      </div>
-                    </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary action-btn !flex-none !px-5"
+                    onClick={() => selectedId && void handleDiscard(selectedId)}
+                    disabled={discardDisabled}
+                  >
+                    {t('game.discardTile')}
+                  </button>
+                )}
+              </motion.div>
+            ) : (
+              <motion.div
+                key="waiting"
+                className="action-row"
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16 }}
+              >
+                <div className="action-hint action-wait" aria-live="polite">
+                  {interactive && currentPlayer && !currentPlayer.connected ? (
+                    <WifiOff size={14} className="shrink-0 text-[#e3a2a2]" />
+                  ) : (
+                    <span className={`turn-dot shrink-0 !h-1.5 !w-1.5 ${interactive ? '!bg-[#e6cc93]' : '!bg-[#8f8578]'}`} />
                   )}
+                  <span className="truncate">{waitingText}</span>
                 </div>
-              )}
-            </>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
-      {/* Chat panel (sits above the dock, never covers the rack or controls) */}
-      <ChatPanel
-        open={chatOpen}
-        chat={view.chat}
-        youSeat={youSeat}
-        players={view.players}
-        onClose={() => setChatOpen(false)}
-        onSend={sendChat}
-        onQuick={sendQuick}
-      />
-
-      {/* Reaction bubbles */}
-      <div className="reaction-layer" aria-hidden="true">
-        {reactions.map((reaction, index) => {
-          const left = 18 + ((reaction.seat * 23 + index * 17) % 64);
-          return (
-            <ReactionBubble key={reaction.id} reaction={reaction} left={left} index={index} />
-          );
-        })}
-      </div>
-
-      {/* Offline banner while the socket reconnects */}
+      {/* Offline / reconnecting banner */}
       {(connection === 'offline' || connection === 'connecting') && (
         <div className="reconnect-banner" role="alert">
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#e6cc93]/30 border-t-[#e6cc93]" />
@@ -793,7 +733,6 @@ export function GameScreen({
         </div>
       )}
 
-      {/* Round results */}
       {overlayRound && (
         <RoundResultsOverlay
           view={view}
@@ -803,7 +742,6 @@ export function GameScreen({
         />
       )}
 
-      {/* Match results */}
       {overlayMatch && (
         <MatchResultsOverlay
           view={view}
@@ -818,9 +756,7 @@ export function GameScreen({
         <div className="flex flex-col gap-2 pb-2">
           <div className="mb-1 flex items-center justify-between gap-3 rounded-2xl border border-[#c9a45c]/18 bg-black/25 px-3.5 py-3">
             <div className="min-w-0">
-              <div className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#c9a45c]">
-                {t('lobby.roomCode')}
-              </div>
+              <div className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#c9a45c]">{t('lobby.roomCode')}</div>
               <div className="font-display mt-1 text-[24px] font-bold leading-none tracking-[0.08em] text-[#f4ead9]">
                 {view.code}
               </div>
@@ -833,20 +769,7 @@ export function GameScreen({
 
           <button
             type="button"
-            className="flex min-h-[50px] items-center gap-3 rounded-2xl border border-[#c9a45c]/16 bg-black/20 px-3.5 text-left transition-colors hover:border-[#c9a45c]/35"
-            onClick={() => {
-              setMenuOpen(false);
-              setRulesOpen(true);
-            }}
-          >
-            <BookOpen size={17} className="text-[#e6cc93]" />
-            <span className="flex-1 text-[13.5px] font-bold text-[#f4ead9]">{t('rulesQuick.title')}</span>
-            <ChevronRight size={15} className="text-[#c9a45c]" />
-          </button>
-
-          <button
-            type="button"
-            className="flex min-h-[50px] items-center gap-3 rounded-2xl border border-[#c9a45c]/16 bg-black/20 px-3.5 text-left transition-colors hover:border-[#c9a45c]/35"
+            className="menu-row"
             onClick={() => {
               setMenuOpen(false);
               setSettingsOpen(true);
@@ -855,21 +778,6 @@ export function GameScreen({
             <Settings size={17} className="text-[#e6cc93]" />
             <span className="flex-1 text-[13.5px] font-bold text-[#f4ead9]">{t('common.settings')}</span>
             <ChevronRight size={15} className="text-[#c9a45c]" />
-          </button>
-
-          <button
-            type="button"
-            className="flex min-h-[50px] items-center gap-3 rounded-2xl border border-[#c9a45c]/16 bg-black/20 px-3.5 text-left transition-colors hover:border-[#c9a45c]/35"
-            onClick={() => updatePrefs({ sound: !prefs.sound })}
-            aria-pressed={prefs.sound}
-          >
-            {prefs.sound ? <Volume2 size={17} className="text-[#e6cc93]" /> : <VolumeX size={17} className="text-[#8f8578]" />}
-            <span className="flex-1 text-[13.5px] font-bold text-[#f4ead9]">
-              {prefs.sound ? t('game.soundOn') : t('game.soundOff')}
-            </span>
-            <span className={`text-[10px] font-extrabold uppercase tracking-[0.12em] ${prefs.sound ? 'text-[#a9e3c0]' : 'text-[#8f8578]'}`}>
-              {prefs.sound ? 'ON' : 'OFF'}
-            </span>
           </button>
 
           <button
@@ -905,37 +813,7 @@ export function GameScreen({
         onConfirm={() => void handleLeaveConfirm()}
         onCancel={() => setLeaveOpen(false)}
       />
-
     </main>
   );
 }
 
-function ReactionBubble({
-  reaction,
-  left,
-  index,
-}: {
-  reaction: ReactionEvent;
-  left: number;
-  index: number;
-}) {
-  const { reducedMotion } = useApp();
-  if (reducedMotion) {
-    return (
-      <div className="reaction-bubble" style={{ left: `${left}%`, bottom: 230 + (index % 3) * 14 }}>
-        {reaction.emoji}
-      </div>
-    );
-  }
-  return (
-    <motion.div
-      className="reaction-bubble"
-      style={{ left: `${left}%`, bottom: 225 + (index % 3) * 16 }}
-      initial={{ opacity: 0, y: 16, scale: 0.5 }}
-      animate={{ opacity: [0, 1, 1, 0], y: -96, scale: [0.6, 1.14, 1, 0.92] }}
-      transition={{ duration: 2.15, times: [0, 0.14, 0.76, 1], ease: 'easeOut' }}
-    >
-      {reaction.emoji}
-    </motion.div>
-  );
-}

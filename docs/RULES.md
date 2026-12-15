@@ -4,14 +4,23 @@ This document records the exact rules enforced by `src/engine` and `server/roomM
 
 ## 1. Research basis
 
-The default ruleset is **Classic Okey (Düz Okey)** for four players, cross-checked against:
+The default ruleset is **Classic Okey (Düz Okey)** for two, three or four players, cross-checked against:
 
 - Pagat — *Okey* (John McLeod): https://www.pagat.com/rummy/okey.html
 - Wikipedia — *Okey*: https://en.wikipedia.org/wiki/Okey
 - LITE Games — *Okey: Rules*: https://info.lite.games/en/support/solutions/articles/60000688857-okey-rules
 - Beni Tanı — *How to Play Okey*: https://benitaniapp.com/en/blog/how-to-play-okey
 
-These sources agree on the core: 106 tiles, indicator and next-number Okey with 13→1 wrap, 15-tile starter who discards first, draw-or-take-discard followed by a discard, runs/sets/seven pairs, wild Okey tiles, false jokers fixed to the Okey face, and a 20-point scoring ladder. Where tables differ, this product chooses one explicit, documented behaviour rather than silently mixing variants.
+These sources agree on the core four-player game: 106 tiles, indicator and next-number Okey with 13→1 wrap, 15-tile starter who discards first, draw-or-take-discard followed by a discard, runs/sets/seven pairs, wild Okey tiles, false jokers fixed to the Okey face, and a 20-point scoring ladder. Pagat and Wikipedia note that Okey can also be played with two or three players while leaving the exact reduced-player distribution to the table. Where tables differ, this product chooses one explicit, documented behaviour rather than silently mixing variants.
+
+### Multi-table adaptation (2, 3 and 4 players) — researched decision
+
+- **Chosen ruleset (ILLYRIAN OKEY multi-table Classic):** every table uses the same 106-tile deck and the same authentic 14-tile winning hand. The starter receives **15** tiles; every other active player receives **14**. The indicator is removed first. The rest is the stock: **48 tiles for 4 players, 62 for 3, 76 for 2**.
+- Turn order simply cycles through the active seats counterclockwise (`0→1→…→n−1→0`). You always take the discard of the active player immediately before you. The starter rotates one active seat each round.
+- Winning combinations, wildcard/Okey rules, discard-lock, stock exhaustion, scoring values, ranking, timers and rematch behaviour are identical; penalties apply to every other active player (1 opponent in heads-up, 2 in a three-player game, 3 in the classic game).
+- **Why this adaptation:** it preserves the authentic Okey hand (14 tiles / 15th discard) and works identically with the physical 106-tile set. It is the most common informal adaptation (“deal the same, skip missing players”) and was repeatedly described in Turkish table discussions.
+- **Rejected variant:** a forum/AI-snippet suggestion of 21 tiles each or stack-splitting for two/three players has no consistent authoritative rule set and would make the winning condition incompatible with the classic 14-tile hand; it is not used.
+- The player count is a server-validated lobby setting (`playerCount ∈ {2,3,4}`) chosen by the host. Capacity, ready checks, starting conditions, seats, deal, turn rotation, scoring arrays, match results and reconnection timers all use the configured count. In the lobby the host may change it; lowering it below an occupied seat is rejected (`SEATS_OCCUPIED`), expanding reopens empty seats, and any rules change resets ready flags.
 
 ## 2. Tiles
 
@@ -37,10 +46,10 @@ These sources agree on the core: 106 tiles, indicator and next-number Okey with 
 
 ## 4. Deal and turn order
 
-- Seats are numbered 0–3 in counterclockwise turn order.
-- Deck order: `[indicator, …rest]`; the indicator is extracted; remaining tiles are dealt contiguously in turn order starting from the starter: **15 to the starter, 14 to each other player**. The remaining **48 tiles** form the stock (top = first remaining tile).
-- Turn order increments `seat = (seat + 1) mod 4`. On screen, the next player is shown on the right, opposite across, and the previous player on the left.
-- The starting player rotates one seat every round: `starterNext = (starterPrevious + 1) mod 4`. The first starter of a match is chosen randomly by the server.
+- Active seats are `0 … playerCount−1` in counterclockwise turn order (2, 3 or 4 depending on the lobby setting).
+- Deck order: `[indicator, …rest]`; the indicator is extracted; remaining tiles are dealt contiguously in active-seat turn order starting from the starter: **15 to the starter, 14 to each other active player**. The remaining tiles form the stock (top = first remaining tile): **4 players → 48, 3 players → 62, 2 players → 76**. Total conservation: `1 + 15 + 14×(n−1) + stock = 106`.
+- Turn order increments `seat = (seat + 1) mod playerCount`. On screen, the next player is shown on the right, opposite across, and the previous player on the left.
+- The starting player rotates one active seat every round: `starterNext = (starterPrevious + 1) mod playerCount`. The first starter of a match is chosen randomly among the active seats by the server.
 - The starter holding 15 tiles must **discard first without drawing**. If their remaining 14 tiles are already a valid winning hand, the round ends immediately with that discard.
 - From the next turn onward, a player may:
   1. **Draw** the top tile from the stock, **or**
@@ -113,7 +122,7 @@ Performance: 2,000 random 14-tile checks finish in roughly 0.2–0.5 s in tests;
 
 ## 8. Default scoring — “Classic 20”
 
-Each player starts at **20** points (configurable). The winner’s score is unchanged; **every other player loses the penalty**:
+Each active player starts at **20** points (configurable). The winner’s score is unchanged; **every other active player loses the penalty** (one opponent in a 2-player game, two in a 3-player game, three in a 4-player game):
 
 | Situation | Penalty charged to each opponent | Default |
 | --- | --- | --- |
@@ -131,6 +140,7 @@ Validated by `validateMatchSettings` on the server and shared with the UI:
 
 | Setting | Range | Default |
 | --- | --- | --- |
+| `playerCount` | 2 · 3 · 4 | 4 (Classic) |
 | `startingPoints` | 10–50, step 5 | 20 |
 | `normalWinPenalty` | 1–10 | 2 |
 | `sevenPairsPenalty` | 1–10 | 4 |
@@ -142,14 +152,15 @@ Validated by `validateMatchSettings` on the server and shared with the UI:
 - `rounds`: match ends after exactly `roundLimit` rounds regardless of scores.
 - `either`: ends on whichever happens first.
 
-### Match ranking & tie-breaks
+### Match ranking & tie-breaks (2, 3 or 4 active seats)
 
-`buildMatchResult` sorts players by:
+`buildMatchResult` sorts the active players by:
 
 1. Higher score.
 2. More rounds won.
 3. Lower seat number (deterministic final fallback ensuring one winner).
-4. In an abandoned match, the forfeiting player is always ranked last; the remaining players use the same ordering on current scores.
+4. In an abandoned match, the forfeiting player is always ranked last; the remaining active players use the same ordering on current scores.
+5. Match results therefore contain 2, 3 or 4 ranking rows depending on the configured table size.
 
 The ranking entries are enriched with player names on the server so results remain readable even if a player leaves afterwards.
 
@@ -178,3 +189,14 @@ All timeouts are configurable by the operator (environment variables); defaults 
 - Auto-play or AI takeover for absent players.
 
 Keeping one unambiguous ruleset is deliberate; adding variants later should be done as explicit, documented rule flags rather than silent changes.
+
+
+## 11. Physical tile & rack reference
+
+- Standard Turkish melamine Okey tiles are commonly sold with a **27 × 40 mm** footprint (some sets list 4 × 2.7 cm face dimensions, with 5–9 mm thickness). ILLYRIAN OKEY uses the 27 : 40 aspect ratio (`0.675`) for every tile, from the rack to result groups, via the single token file `src/lib/tileMetrics.ts`.
+- Classic Okey racks (*ıstaka*) are typically about **43–44 cm long, 7.5–8 cm high and deep** — long enough for 15 upright tiles in one row with small gaps. On a phone, 15 tiles at a readable size do not fit one row, so portrait mode uses a **two-shelf wooden rack** (8-column capacity per shelf, 7+7 or 8+7 distribution) keeping every tile visible and readable. Landscape mode switches to a **single shelf**, matching the physical rack silhouette.
+- Tiles rest in dark recessed grooves behind a raised wooden lip, with a consistent gap (5 px at normal widths, 4 px on narrow phones). Optional group breaks add 10 px between groups (up to four breaks) so players can visually separate runs, sets and unorganized tiles without the app forcing any grouping.
+
+## 12. Brand asset source
+
+The double-headed eagle in the ILLYRIAN OKEY crest is taken from the **Flag of Albania** SVG on Wikimedia Commons (public domain; flag artwork by Sadik Kaceli, based on the Albanian coat of arms; https://commons.wikimedia.org/wiki/File:Flag_of_Albania.svg). It is rendered in antique gold inside an original tile-shaped crest. No copyrighted commercial logo is used.

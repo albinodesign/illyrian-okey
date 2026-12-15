@@ -313,7 +313,7 @@ describe('private state and game table', () => {
     }
   });
 
-  it('draw, discard, take-discard lock, duplicate-action protection, chat and reactions stay synchronized', async () => {
+  it('draw, discard, take-discard lock and duplicate-action protection stay synchronized', async () => {
     core = await startTestCore({ rngInt: seededRandomInt(777) });
     const { list, bySeat, starterSeat } = await startGame();
     const starter = bySeat.get(starterSeat)!;
@@ -414,39 +414,6 @@ describe('private state and game table', () => {
       );
       expect(view.round!.discards.map((d) => d.tile.id)).toEqual([firstTile.id, thirdDiscard.id]);
       expect(view.round!.handCounts[thirdSeat]).toBe(14);
-    }
-
-    // Chat: plain text, quick message, HTML is kept as inert text.
-    const rawText = 'Përshëndetje <script>alert(1)</script> 🔥';
-    await starter.chat(rawText);
-    await second.quick('good-luck');
-    const thirdText = await fourth.request('chat:send', { text: '   ', actionId: fourth.nextActionId() });
-    expect(thirdText).toMatchObject({ ok: false, error: { code: 'CHAT_EMPTY' } });
-
-    const starterName = starter.latest()!.players.find((p) => p.seat === starterSeat)!.name;
-    for (const client of list) {
-      const view = await client.waitForState((v) =>
-        v.chat.some((m) => m.kind === 'text' && m.text === rawText),
-      );
-      expect(view.chat.some((m) => m.kind === 'quick' && m.quickId === 'good-luck' && m.seat === secondSeat)).toBe(
-        true,
-      );
-      const textMsg = view.chat.find((m) => m.kind === 'text' && m.text === rawText);
-      expect(textMsg).toMatchObject({ kind: 'text', seat: starterSeat, name: starterName });
-    }
-    const tooLong = await third.request('chat:send', { text: 'x'.repeat(201), actionId: third.nextActionId() });
-    expect(tooLong).toMatchObject({ ok: false, error: { code: 'CHAT_TOO_LONG' } });
-
-    // Emoji reaction is broadcast ephemeral.
-    const nonce = 'reaction_1';
-    expect(
-      await third.request('reaction:send', { emoji: '🔥', nonce }),
-    ).toEqual({ ok: true, data: { sent: true } });
-    await sleep(40);
-    for (const client of list) {
-      expect(client.reactions.some((r) => r.seat === thirdSeat && r.emoji === '🔥' && r.id === `${thirdSeat}-${nonce}`)).toBe(
-        true,
-      );
     }
 
     // Profile / ready / settings are locked once the match is active.

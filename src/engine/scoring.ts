@@ -1,7 +1,8 @@
-import { SEATS, type Seat, type WinInfo } from './types';
+import { activeSeats, type Seat, type WinInfo } from './types';
 import type { MatchSettings } from '../shared/settings';
 
-export type ScoreTuple = [number, number, number, number];
+/** Per-seat score lists sized to the active player count (2, 3 or 4). */
+export type ScoreTuple = number[];
 
 export interface PenaltyBreakdown {
   /** Points deducted from every non-winner. */
@@ -76,9 +77,10 @@ export interface RoundScoreOutput {
 
 /** Applies a round outcome to the running match totals. Pure and deterministic. */
 export function applyRoundToScore(input: RoundScoreInput): RoundScoreOutput {
-  const scores = [...input.scores] as ScoreTuple;
-  const roundWins = [...input.roundWins] as ScoreTuple;
-  const deltas: ScoreTuple = [0, 0, 0, 0];
+  const playerCount = input.scores.length;
+  const scores = [...input.scores];
+  const roundWins = [...input.roundWins];
+  const deltas: ScoreTuple = new Array<number>(playerCount).fill(0);
 
   let penalty = 0;
   let penaltyReason: PenaltyBreakdown['reason'] | null = null;
@@ -88,7 +90,7 @@ export function applyRoundToScore(input: RoundScoreInput): RoundScoreOutput {
     penalty = breakdown.penalty;
     penaltyReason = breakdown.reason;
     roundWins[input.winnerSeat] += 1;
-    for (const seat of SEATS) {
+    for (const seat of activeSeats(playerCount as 2 | 3 | 4)) {
       if (seat !== input.winnerSeat) {
         scores[seat] -= penalty;
         deltas[seat] = -penalty;
@@ -147,7 +149,7 @@ export function buildMatchResult(args: {
   const { scores, roundWins, reason, endedAt } = args;
   const forfeitedSeat = args.forfeitedSeat ?? null;
 
-  const seats = SEATS.slice().sort((a, b) => {
+  const seats = scores.map((_, index) => index as Seat).sort((a, b) => {
     if (forfeitedSeat !== null) {
       if (a === forfeitedSeat && b !== forfeitedSeat) return 1;
       if (b === forfeitedSeat && a !== forfeitedSeat) return -1;

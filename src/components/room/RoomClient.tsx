@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { LogoMark } from '../brand/Logo';
 import {
   normalizeRoomCode,
-  type ReactionEvent,
   type RoomSummary,
   type RoomSyncData,
   type RoomView,
@@ -22,6 +21,7 @@ function summaryFromView(view: RoomView): RoomSummary {
     code: view.code,
     phase: view.phase,
     playerCount: view.players.length,
+    maxPlayers: view.maxPlayers,
     connectedCount: view.players.filter((p) => p.connected).length,
   };
 }
@@ -37,7 +37,6 @@ export function RoomClient({ code }: { code: string }) {
   const [syncFailed, setSyncFailed] = useState(false);
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
-  const [reactions, setReactions] = useState<ReactionEvent[]>([]);
   const resyncRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
@@ -48,7 +47,6 @@ export function RoomClient({ code }: { code: string }) {
     setSyncDone(false);
     setSyncFailed(false);
     setJoinError(null);
-    setReactions([]);
 
     const socket = gameSocket.getSocket();
 
@@ -90,20 +88,12 @@ export function RoomClient({ code }: { code: string }) {
       playSound('error');
       router.replace('/');
     };
-    const onReaction = (event: ReactionEvent) => {
-      if (cancelled) return;
-      setReactions((prev) => [...prev.slice(-7), event]);
-      window.setTimeout(() => {
-        setReactions((prev) => prev.filter((r) => r.id !== event.id));
-      }, 2300);
-    };
     const onConnect = () => {
       void sync();
     };
 
     socket.on('room:state', onState);
     socket.on('room:kicked', onKicked);
-    socket.on('room:reaction', onReaction);
     socket.on('connect', onConnect);
 
     void sync();
@@ -112,7 +102,6 @@ export function RoomClient({ code }: { code: string }) {
       cancelled = true;
       socket.off('room:state', onState);
       socket.off('room:kicked', onKicked);
-      socket.off('room:reaction', onReaction);
       socket.off('connect', onConnect);
       resyncRef.current = async () => undefined;
     };
@@ -164,7 +153,6 @@ export function RoomClient({ code }: { code: string }) {
       <GameScreen
         key={`${view.code}:${view.round?.roundNumber ?? 0}`}
         view={view}
-        reactions={reactions}
         onLeave={handleLeave}
       />
     );

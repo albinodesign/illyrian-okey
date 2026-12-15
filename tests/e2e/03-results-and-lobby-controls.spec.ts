@@ -52,7 +52,7 @@ test.describe('results, scoring and rematches', () => {
     await host.locator('.result-overlay').getByRole('button', { name: 'Next round' }).click();
     for (const page of pages) {
       await expect(page.locator('.result-overlay')).toHaveCount(0, { timeout: 8_000 });
-      await expect(page.locator('.game-top')).toContainText('Round 2', { timeout: 8_000 });
+      await expect(page.locator('.game-screen')).toHaveAttribute('data-round', '2', { timeout: 8_000 });
       await expect(page.locator('.tile-rack .rack-tile-btn').first()).toBeVisible();
     }
     const starter2 = await findStarter(pages);
@@ -74,7 +74,7 @@ test.describe('results, scoring and rematches', () => {
     await host.locator('.result-overlay').getByRole('button', { name: 'Next round' }).click();
     for (const page of pages) {
       await expect(page.locator('.result-overlay')).toHaveCount(0, { timeout: 8_000 });
-      await expect(page.locator('.game-top')).toContainText('Round 3', { timeout: 8_000 });
+      await expect(page.locator('.game-screen')).toHaveAttribute('data-round', '3', { timeout: 8_000 });
     }
     const starter3 = await findStarter(pages);
     expect(starter3).not.toBe(starter2);

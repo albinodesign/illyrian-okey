@@ -2,7 +2,6 @@ import { io, type Socket } from 'socket.io-client';
 import type {
   AckResult,
   ClientToServerEvents,
-  ReactionEvent,
   RoomView,
   ServerToClientEvents,
 } from '../../src/shared/protocol';
@@ -51,7 +50,6 @@ export class TestClient {
   readonly cookie: string;
   readonly socket: ServerSocket;
   readonly states: RoomView[] = [];
-  readonly reactions: ReactionEvent[] = [];
   readonly kicked: Array<{ code: string; reason: string; seat?: number }> = [];
   readonly statsUpdates: Array<unknown> = [];
   guestId = '';
@@ -62,9 +60,6 @@ export class TestClient {
     this.socket = socket;
     socket.on('room:state', (view) => {
       this.states.push(view);
-    });
-    socket.on('room:reaction', (event) => {
-      this.reactions.push(event);
     });
     socket.on('room:kicked', (payload) => {
       this.kicked.push(payload);
@@ -197,14 +192,6 @@ export class TestClient {
 
   async discard(tileId: string): Promise<{ won: boolean }> {
     return this.must<{ won: boolean }>('game:discard', { tileId, actionId: this.nextActionId() });
-  }
-
-  async chat(text: string): Promise<void> {
-    await this.must('chat:send', { text, actionId: this.nextActionId() });
-  }
-
-  async quick(quickId: string): Promise<void> {
-    await this.must('chat:quick', { quickId, actionId: this.nextActionId() });
   }
 
   async leave(): Promise<void> {

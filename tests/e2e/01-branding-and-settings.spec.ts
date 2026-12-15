@@ -7,12 +7,13 @@ test.describe('brand, settings, rules and PWA', () => {
     const { page } = session;
     await page.goto('/');
     await expect(page.getByRole('heading', { name: /ILLYRIAN\s+OKEY/i })).toBeVisible();
-    await expect(page.getByText('One Table. Four Players. One Winner.')).toBeVisible();
+    await expect(page.getByText('One Table. Your Friends. One Winner.')).toBeVisible();
+    await expect(page.getByText('2–4 players · 106 tiles')).toBeVisible();
     await expect(page.getByRole('link', { name: /Create Lobby/i })).toBeVisible();
     await expect(page.getByRole('link', { name: /Join Lobby/i })).toBeVisible();
     await expect(page.getByRole('link', { name: /How to play/i })).toBeVisible();
     // Online status comes from the server (at least this client is connected).
-    await expect(page.getByText(/\d+ online · \d+ tables/)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Online: \d+ · Tables: \d+/)).toBeVisible({ timeout: 10_000 });
 
     // No horizontal overflow; both primary actions sit inside the visual viewport.
     const metrics = await page.evaluate(() => ({
@@ -72,7 +73,7 @@ test.describe('brand, settings, rules and PWA', () => {
     await page.getByRole('button', { name: 'Kthehu' }).click();
     await expect(page.getByRole('link', { name: /Krijo tavolinë/i })).toBeVisible();
     await expect(page.getByRole('link', { name: /Bashkohu/i })).toBeVisible();
-    await expect(page.getByText('Një tavolinë. Katër lojtarë. Një fitues.')).toBeVisible();
+    await expect(page.getByText('Një tavolinë. Miqtë e tu. Një fitues.')).toBeVisible();
     expect(session.errors).toEqual([]);
     await closeSessions([session]);
   });
@@ -84,6 +85,7 @@ test.describe('brand, settings, rules and PWA', () => {
     await page.getByRole('link', { name: /How to play/i }).click();
     await expect(page).toHaveURL(/\/rules$/);
     await expect(page.getByRole('heading', { name: 'How to play' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Tables for 2, 3 or 4 players' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Tiles, indicator and Okey' })).toBeVisible();
     await expect(page.getByText(/106 tiles: 4 colors/)).toBeVisible();
     await expect(page.getByText(/12-13-1 is valid/)).toBeVisible();

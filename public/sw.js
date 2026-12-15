@@ -1,7 +1,7 @@
 /* ILLYRIAN OKEY service worker — static asset caching only.
  * Never caches API responses, Socket.IO traffic, session data or private game state.
  */
-const VERSION = 'illyrian-okey-v1';
+const VERSION = 'illyrian-okey-v2';
 const STATIC_CACHE = `${VERSION}-static`;
 const OFFLINE_PAGE = '/offline';
 
