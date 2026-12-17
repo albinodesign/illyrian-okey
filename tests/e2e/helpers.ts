@@ -161,6 +161,65 @@ export async function rackTileIds(page: Page): Promise<string[]> {
   );
 }
 
+export interface RackTileSnapshot {
+  id: string;
+  label: string;
+  row: number;
+  col: number;
+  slot: number;
+  box: { x: number; y: number; width: number; height: number };
+}
+
+/** Reads the persisted two-row grid state and measured tile boxes. */
+export async function rackSnapshot(page: Page): Promise<{
+  tiles: RackTileSnapshot[];
+  slots: Array<string | null>;
+}> {
+  return page.evaluate(() => {
+    const slots = Array.from(document.querySelectorAll<HTMLElement>('.rack-slot')).map((slotEl) => {
+      const slot = Number(slotEl.dataset.slotIndex);
+      const btn = document.querySelector<HTMLElement>(`.rack-tile-btn[data-slot-index="${slot}"]`);
+      return btn?.dataset.tileId ?? null;
+    });
+    const tiles = Array.from(document.querySelectorAll<HTMLElement>('.rack-tile-btn')).map((btn) => {
+      const rect = btn.getBoundingClientRect();
+      return {
+        id: btn.dataset.tileId ?? '',
+        label: btn.getAttribute('aria-label') ?? '',
+        row: Number(btn.dataset.row),
+        col: Number(btn.dataset.col),
+        slot: Number(btn.dataset.slotIndex),
+        box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      };
+    });
+    return { tiles, slots };
+  });
+}
+
+/** Waits until tile transforms / springs have settled (two identical samples). */
+export async function waitForRackSettled(page: Page, timeout = 5000): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const read = () =>
+          page.locator('.rack-tile-btn').evaluateAll((els) =>
+            els
+              .map((el) => {
+                const rect = el.getBoundingClientRect();
+                return `${rect.left.toFixed(1)},${rect.top.toFixed(1)},${rect.width.toFixed(1)}`;
+              })
+              .join('|'),
+          );
+        const first = await read();
+        await page.waitForTimeout(70);
+        const second = await read();
+        return first === second;
+      },
+      { timeout, intervals: [80, 100, 120] },
+    )
+    .toBe(true);
+}
+
 export async function findStarter(pages: Page[]): Promise<Page> {
   for (const page of pages) {
     await expect(page.locator('.tile-rack .rack-tile-btn').first()).toBeVisible({ timeout: 10_000 });

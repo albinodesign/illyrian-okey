@@ -45,7 +45,7 @@ const QUICK: Record<Lang, Array<{ title: string; body: string }>> = {
     },
     {
       title: '7 · Organizing tiles',
-      body: 'Drag tiles to reorder them. Use Color, Number or Manual to sort. Tap the Groups button, then tap + or − between tiles to add up to four wider group spaces. Manual order and group spaces stay saved for the round.',
+      body: 'The rack has two rows of fixed slots. Drag a tile to an empty slot to move it, onto another tile to swap them, or between two tiles to insert it and shift the row. Gaps stay exactly where you leave them. Use Color, Number or Manual to sort. Tap Groups, then + or − between tiles to add or close a gap. Your arrangement stays saved for the round.',
     },
     {
       title: '8 · Disconnects',
@@ -79,7 +79,7 @@ const QUICK: Record<Lang, Array<{ title: string; body: string }>> = {
     },
     {
       title: '7 · Organizimi i pllakave',
-      body: 'Zhvendos pllakat për t’i rirenditur. Përdor Ngjyra, Numri ose Manual për t’i renditur. Trokit butonin Grupet dhe më pas + ose − mes pllakave për të shtuar deri në katër hapësira më të gjera grupi. Rendi manual dhe hapësirat ruhen për raundin.',
+      body: 'Rafti ka dy rreshta me vende fikse. Zhvendos një pllakë në një vend bosh për ta lëvizur, mbi një pllakë tjetër për t’i ndërruar, ose mes dy pllakave për ta futur dhe për ta shtyrë rreshtin. Hapësirat mbeten pikërisht aty ku i lë. Përdor Ngjyra, Numri ose Manual për t’i renditur. Trokit Grupet dhe më pas + ose − mes pllakave për të shtuar ose mbyllur një hapësirë. Rregullimi yt ruhet për raundin.',
     },
     {
       title: '8 · Shkëputjet',

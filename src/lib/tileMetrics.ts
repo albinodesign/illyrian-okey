@@ -22,18 +22,6 @@ export const TILE_SIZE = {
   /** Landscape center table. */
   tableSlotLandscape: 27,
   tablePileLandscape: 32,
-  /** Rack sizing bounds. */
-  rackMaxPortrait: 46,
-  rackMaxLandscape: 48,
-  rackMin: 24,
-  /** Rack layout constants. */
-  rackColumnsPortrait: 8,
-  rackColumnsLandscape: 15,
-  rackGapWide: 5,
-  rackGapNarrow: 4,
-  groupBreakGap: 10,
-  groupHandleWidth: 16,
-  maxGroupBreaks: 4,
 } as const;
 
 export function tileHeight(width: number): number {

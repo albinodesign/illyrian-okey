@@ -2336,10 +2336,8 @@ input {
 }
 .rack-shell {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 6px 8px 5px;
+  display: block;
+  padding: 3px 8px 4px;
   border-radius: 18px;
   background:
     repeating-linear-gradient(92deg, rgba(255, 226, 180, 0.035) 0 2px, transparent 2px 9px),
@@ -2350,6 +2348,9 @@ input {
     inset 0 1px 0 rgba(255, 231, 189, 0.22),
     inset 0 -2px 4px rgba(0, 0, 0, 0.5);
   transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.rack-shell[data-orientation='landscape'] {
+  padding: 1px 8px 3px;
 }
 .rack-shell[data-active='true'] {
   border-color: rgba(230, 204, 147, 0.62);
@@ -2363,29 +2364,37 @@ input {
 .rack-shell[data-group-mode='true'] {
   border-color: rgba(230, 204, 147, 0.82);
 }
-.rack-shelf {
+.rack-scroll {
   position: relative;
-  padding: 5px 6px 0;
-  border-radius: 10px;
-  background: linear-gradient(180deg, #100b09 0%, #18110d 55%, #1f1611 100%);
-  box-shadow:
-    inset 0 3px 6px rgba(0, 0, 0, 0.78),
-    inset 0 -1px 0 rgba(255, 224, 170, 0.06);
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
-.rack-shelf-tiles {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+.rack-scroll::-webkit-scrollbar {
+  display: none;
+}
+.rack-board {
   position: relative;
-  z-index: 2;
-  min-height: 34px;
+  margin-inline: auto;
+}
+.rack-shelf {
+  position: absolute;
+  border-radius: 10px;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255, 226, 180, 0.025) 0%, transparent 35%),
+    linear-gradient(180deg, #0d0907 0%, #16100c 55%, #1d1510 100%);
+  box-shadow:
+    inset 0 3px 7px rgba(0, 0, 0, 0.82),
+    inset 0 -1px 0 rgba(255, 224, 170, 0.07),
+    0 1px 0 rgba(255, 226, 176, 0.06);
 }
 .rack-shelf-lip {
   position: absolute;
-  left: 3px;
-  right: 3px;
-  bottom: 0;
-  height: 11px;
   z-index: 5;
   pointer-events: none;
   border-radius: 3px 3px 9px 9px;
@@ -2394,6 +2403,83 @@ input {
     0 -1px 0 rgba(255, 228, 180, 0.22),
     inset 0 1px 0 rgba(255, 236, 202, 0.16),
     0 4px 5px -2px rgba(0, 0, 0, 0.62);
+}
+.rack-grid {
+  position: absolute;
+}
+.rack-slot {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(4, 3, 2, 0.36) 0%, rgba(4, 3, 2, 0.16) 100%);
+  border: 1px solid rgba(201, 164, 92, 0.07);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.46),
+    inset 0 -1px 0 rgba(255, 224, 170, 0.035);
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.rack-grid[data-dragging='true'] .rack-slot {
+  border-color: rgba(201, 164, 92, 0.18);
+}
+.rack-slot[data-drop='target'] {
+  border-color: rgba(243, 221, 172, 0.96);
+  background: rgba(201, 164, 92, 0.18);
+  box-shadow:
+    0 0 0 2px rgba(230, 204, 147, 0.9),
+    0 0 18px rgba(230, 204, 147, 0.34),
+    inset 0 2px 5px rgba(0, 0, 0, 0.42);
+}
+.rack-slot[data-drop='swap'] {
+  border-color: rgba(255, 229, 184, 0.96);
+  background: rgba(150, 34, 44, 0.3);
+  box-shadow:
+    0 0 0 2px #e6cc93,
+    inset 0 0 0 2px rgba(208, 32, 46, 0.62),
+    0 0 16px rgba(230, 204, 147, 0.26);
+}
+.rack-slot[data-drop='insert'] {
+  border-color: rgba(230, 204, 147, 0.56);
+  background: rgba(201, 164, 92, 0.08);
+  box-shadow:
+    inset 0 0 0 1px rgba(230, 204, 147, 0.34),
+    0 0 10px rgba(230, 204, 147, 0.18);
+}
+.rack-insert-caret {
+  position: absolute;
+  z-index: 11;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: linear-gradient(180deg, #fff3d4 0%, #e6cc93 45%, #b88d4a 100%);
+  box-shadow:
+    0 0 0 1px rgba(36, 24, 12, 0.45),
+    0 0 12px rgba(230, 204, 147, 0.85);
+}
+.rack-tile-wrap {
+  will-change: transform;
+}
+.group-handle.rack-group-handle {
+  position: absolute;
+  z-index: 12;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  touch-action: manipulation;
+  align-self: auto;
+}
+.rack-tile-btn[data-dragging='true'] {
+  opacity: 0.2;
+}
+.rack-grid[data-group-mode='true'] .rack-tile-btn {
+  touch-action: pan-x;
 }
 .rack-tile-btn {
   display: block;
@@ -2509,22 +2595,14 @@ input {
 }
 .game-screen[data-orientation='landscape'] .rack-shell {
   max-width: 100%;
-  padding: 4px 8px 4px;
-  gap: 0;
   border-radius: 15px;
-}
-.game-screen[data-orientation='landscape'] .rack-shelf {
-  padding: 4px 6px 0;
-}
-.game-screen[data-orientation='landscape'] .rack-shelf-lip {
-  height: 8px;
 }
 .game-screen[data-orientation='landscape'] .tile-rack {
   max-width: 900px;
   padding: 0;
 }
 .game-screen[data-orientation='landscape'] .rack-tile-btn[data-selected='true'] {
-  transform: translateY(-6px);
+  transform: translateY(-5px);
 }
 
 /* ---- Center table: action guidance without status clutter --------------- */
@@ -2880,10 +2958,7 @@ input {
 .table-felt[data-selected='true'] .pile-label {
   color: #ffe1a6;
 }
-/* Landscape rack geometry: single shelf */
-.game-screen[data-orientation='landscape'] .rack-shell {
-  border-radius: 15px;
-}
+/* Landscape rack keeps both shelves visible */
 .game-screen[data-orientation='landscape'] .game-own-row {
   min-height: 22px;
 }

@@ -69,9 +69,8 @@ export function GameScreen({
   const {
     mode: sortMode,
     setMode: setSortMode,
-    reorderTo,
-    orderedTiles,
-    breakBefore,
+    slots,
+    applySlots,
     toggleBreakBefore,
   } = useRackOrder({
     roomCode: view.code,
@@ -539,14 +538,14 @@ export function GameScreen({
         </div>
 
         <TileRack
-          tiles={orderedTiles}
+          tiles={hand}
+          slots={slots}
+          orientation={landscape ? 'landscape' : 'portrait'}
           okey={okey}
           selectedId={selectedId}
           drawnTileId={round.drawnTileId}
           lockedTileId={lockedTileId}
-          singleRow={landscape}
           groupMode={groupMode}
-          breakBefore={breakBefore}
           entry={rackEntry}
           activeGlow={isMyTurn}
           canDropTile={(tileId) =>
@@ -558,7 +557,7 @@ export function GameScreen({
           }
           isPointOverDiscard={checkPointOverDiscard}
           onSelect={selectTile}
-          onReorder={reorderTo}
+          onSlotsChange={applySlots}
           onDropDiscard={(tileId) => void handleDiscard(tileId)}
           onDiscardHover={(active) => setDropActive(active)}
           onDragStart={() => {

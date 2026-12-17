@@ -412,8 +412,14 @@ export const STRINGS: Record<string, Entry> = {
   'game.ctaTake': { en: 'TAKE', sq: 'MERR' },
   'game.groups': { en: 'Groups', sq: 'Grupet' },
   'game.groupsAria': { en: 'Add or remove spaces between groups of tiles', sq: 'Shto ose hiq hapësira mes grupeve të pllakave' },
-  'game.groupModeOn': { en: 'Tap + between tiles to add a group space', sq: 'Trokit + mes pllakave për të shtuar një hapësirë grupi' },
-  'game.groupLimit': { en: 'Up to 4 group spaces are supported', sq: 'Mundëson deri në 4 hapësira grupi' },
+  'game.groupModeOn': {
+    en: 'Tap + between tiles to add a gap, − to close it',
+    sq: 'Trokit + mes pllakave për të shtuar një hapësirë, − për ta mbyllur',
+  },
+  'game.groupLimit': {
+    en: 'No room for another gap in this row',
+    sq: 'Nuk ka vend për një hapësirë tjetër në këtë rresht',
+  },
   'game.addGroupBreak': { en: 'Add group space before {tile}', sq: 'Shto hapësirë grupi para {tile}' },
   'game.removeGroupBreak': { en: 'Remove group space before {tile}', sq: 'Hiq hapësirën e grupit para {tile}' },
   'game.winnerBanner': { en: 'Round complete', sq: 'Raundi mbaroi' },

@@ -141,6 +141,7 @@ test.describe('lobby, private hands and a calm game table', () => {
     await locked.click();
     await expect(p3.getByRole('button', { name: 'Discard tile' })).toBeDisabled();
     await expect(p3.locator('.action-hint')).toContainText('Just taken — choose another tile to discard');
+    await p3.waitForTimeout(350);
     await locked.click();
     await expect(locked).toHaveAttribute('aria-pressed', 'false');
 
@@ -151,6 +152,7 @@ test.describe('lobby, private hands and a calm game table', () => {
     await expect(p3.getByRole('button', { name: 'Sort tiles by number' })).toHaveAttribute('aria-pressed', 'true');
     await p3.getByRole('button', { name: 'Use manual tile order' }).click();
     await expect(p3.getByRole('button', { name: 'Use manual tile order' })).toHaveAttribute('aria-pressed', 'true');
+    await p3.waitForTimeout(600);
 
     // Touch-drag the first tile past the third tile to reorder.
     const before = await rackTileIds(p3);
@@ -181,7 +183,7 @@ test.describe('lobby, private hands and a calm game table', () => {
     // Group mode replaces discard with a clear Done action and keeps the discard disabled.
     await expect(p3.getByRole('button', { name: 'Done' })).toBeEnabled();
     await expect(p3.getByRole('button', { name: 'Discard tile' })).toHaveCount(0);
-    await expect(p3.locator('.action-hint')).toContainText('Tap + between tiles to add a group space');
+    await expect(p3.locator('.action-hint')).toContainText('Tap + between tiles to add a gap');
     await p3.getByRole('button', { name: 'Done' }).click();
     await expect(p3.locator('.group-handle')).toHaveCount(0);
     await expect(p3.locator('.action-hint')).toContainText('Select a tile to discard');
@@ -240,7 +242,7 @@ test.describe('lobby, private hands and a calm game table', () => {
     const idsBeforeRotate = await rackTileIds(starter);
     for (const page of pages) await page.setViewportSize({ width: 844, height: 390 });
     await expect(starter.locator('.game-screen')).toHaveAttribute('data-orientation', 'landscape');
-    await expect(starter.locator('.rack-shelf')).toHaveCount(1);
+    await expect(starter.locator('.rack-shelf')).toHaveCount(2);
     expect(await rackTileIds(starter)).toEqual(idsBeforeRotate);
     expect(await rackCount(starter)).toBe(15);
     await expect(starter.locator('.result-overlay')).toHaveCount(0);

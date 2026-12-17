@@ -1,5 +1,6 @@
 import { expect, test, webkit, type Browser } from '@playwright/test';
 import {
+  centerOf,
   closeSessions,
   findStarter,
   launchMobile,
@@ -8,6 +9,7 @@ import {
   setupTable,
   startMatch,
   waitForDrawTurn,
+  waitForRackSettled,
   type MobileSession,
 } from './helpers';
 
@@ -108,10 +110,29 @@ test.describe('iPhone Safari (WebKit engine)', () => {
     // Rotate to landscape (iPhone 13 landscape logical size).
     for (const page of pages) await page.setViewportSize({ width: 844, height: 390 });
     await expect(starter.locator('.game-screen')).toHaveAttribute('data-orientation', 'landscape');
-    await expect(starter.locator('.rack-shelf')).toHaveCount(1);
-    const box = await starter.locator('.game-action-bar').boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.y + box!.height).toBeLessThanOrEqual(391);
+    await expect(starter.locator('.rack-shelf')).toHaveCount(2);
+    await expect(starter.locator('.rack-slot')).toHaveCount(24);
+    await waitForRackSettled(starter);
+    const landscapeRowTops = await starter.locator('.rack-tile-btn').evaluateAll((els) =>
+      Array.from(new Set(els.map((el) => Math.round(el.getBoundingClientRect().top * 10) / 10))),
+    );
+    expect(landscapeRowTops).toHaveLength(2);
+    const actionBox = await starter.locator('.game-action-bar').boundingBox();
+    expect(actionBox).not.toBeNull();
+    expect(actionBox!.y + actionBox!.height).toBeLessThanOrEqual(391);
+
+    // Pointer drag in WebKit: move a tile into an empty grid slot.
+    const from = await centerOf(starter.locator('.rack-tile-btn[data-slot-index="0"]'));
+    const to = await centerOf(starter.locator('.rack-slot[data-slot-index="9"]'));
+    await starter.mouse.move(from.x, from.y);
+    await starter.mouse.down();
+    await starter.mouse.move(to.x, to.y, { steps: 10 });
+    await starter.mouse.up();
+    await waitForRackSettled(starter);
+    await expect(starter.locator('.rack-tile-btn[data-slot-index="9"]')).toHaveCount(1);
+    await expect(starter.locator('.rack-tile-btn[data-slot-index="0"]')).toHaveCount(0);
+    expect(await rackCount(starter)).toBe(15);
+
     for (const page of pages) await page.setViewportSize(original[pages.indexOf(page)]!);
     await expect(starter.locator('.rack-shelf')).toHaveCount(2);
     // Win the round with the rigged final discard.

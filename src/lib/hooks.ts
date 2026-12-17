@@ -63,6 +63,24 @@ export function useElementHeight<T extends HTMLElement>(): [React.RefObject<T | 
   return [ref, height];
 }
 
+/** Tracks the visual viewport height (landscape rack sizing and compact heights). */
+export function useViewportHeight(): number {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    const update = () => setHeight(window.innerHeight);
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    window.visualViewport?.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+      window.visualViewport?.removeEventListener('resize', update);
+    };
+  }, []);
+  return height;
+}
+
 /** Seconds remaining until an epoch-ms deadline; 0 when reached, null when no deadline. */
 export function useCountdown(deadline: number | null | undefined): number | null {
   const [now, setNow] = useState<number>(() => Date.now());

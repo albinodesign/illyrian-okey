@@ -13,8 +13,8 @@ Built as a real product: a server-authoritative game engine, an authenticated re
 - **2, 3 or 4 players** — the host chooses the table size in the lobby (4 Players is the classic default). Capacity, seats, ready checks, deal, stock size, turn order, scoring, ranking, reconnection and rematch all adapt to the configured count; the server never trusts a client-supplied count.
 - **Real multiplayer rooms** — private `ILLY-XXXX` codes, shareable invitation URLs (`/room/ILLY-XXXX`), manual code entry, native share sheet where supported, copy-to-clipboard fallback.
 - **Authentic Classic Okey** — 106 individually identified physical tiles, indicator & Okey with 13→1 wrap, 15/14/14/14 deal, wildcard-aware win validation (runs, sets, seven pairs, ambiguous wildcard assignments), false-joker rules, Okey-discard and seven-pairs scoring, configurable match rules.
-- **Physical game table** — real 27 × 40 mm tile proportions, warm ivory stones with restrained depth, and a dark wooden two-shelf rack with recessed grooves and a retaining lip. Tiles sit on the rack, never float. Up to 15 tiles stay readable without scrolling in portrait; landscape uses one rack shelf.
-- **Rack organization** — tap to select, touch-drag to reorder (neighbors smoothly make space), sort by color, sort by number, return to manual order, and an optional **Groups** mode that adds up to four wider visual spaces between groups of tiles. Manual order and group spaces persist per round, even across a refresh.
+- **Physical game table** — real 27 × 40 mm tile proportions, warm ivory stones with restrained depth, and a dark walnut two-row rack with 12 fixed sockets per row, recessed grooves and retaining lips. Tiles sit on the rack and snap to the invisible grid, never float or overlap. Portrait keeps eight comfortable columns visible with horizontal rack scrolling; landscape keeps both rows and all 12 columns (with empty slots) visible at once, including compact layouts for small phones.
+- **Rack organization** — tap to select, touch-drag with smart snap-to-grid: drop on an empty slot to move, on another tile to swap, or between tiles to insert and shift the row. Empty slots are intentional and survive drags, discards, draws and reconnects. Sort by color or number as live views, return to manual order, and use **Groups** to add or close a real gap slot between tiles. The private arrangement persists per room, round and seat even across a refresh; it never changes server game state.
 - **Clarity over clutter** — no chat, no reactions, no social widgets. The game screen shows only opponents, turn state, indicator/Okey, stock, discard pile, the rack and the action needed right now. Actionable piles are highlighted with labels; the active player is marked with a TURN badge; your own turn shows a YOUR TURN pill and direct action buttons.
 - **Subtle life** — tile fly-in from stock/discard, discard pile entrance, turn-change cue, responsive selection lift, smooth reordering, restrained round-result reveal. Reduced motion is respected everywhere.
 - **Reconnection that works** — refresh the tab, switch apps or lock the phone and return to the same seat, hand and private rack arrangement. No tile is ever auto-played.
@@ -123,9 +123,9 @@ Latest local run (details and device matrix in **[docs/TESTING.md](docs/TESTING.
 
 | Suite | Count | Notes |
 | --- | --- | --- |
-| Unit (Vitest) | 108 tests | Tiles, shuffle, 2/3/4-player deals, round flow, solver (incl. 500 randomized valid hands + edge cases), scoring/ranking for 2–4 players, match end conditions. |
+| Unit (Vitest) | 127 tests | Tiles, shuffle, 2/3/4-player deals, round flow, solver (incl. 500 randomized valid hands + edge cases), scoring/ranking for 2–4 players, match end conditions, plus the 2 × 12 rack grid model (snap intents, moves, swaps, insert/shift, gaps, geometry). |
 | Integration (Vitest, real Socket.IO) | 18 tests | 4 real clients: lobby, URL/code joins, privacy leakage checks, turn sync, duplicates, locked discard, wins/scores/rotations/rematch, **complete 2- and 3-player matches**, lobby player-count changes, reconnect, host transfer, seat expiry, forfeit, SQLite restart, security/origin checks. |
-| E2E mobile (Playwright) | 17 tests | Mobile Chromium (iPhone 13/SE/Max, Pixel 7) **and** WebKit (iPhone Safari): 2P/3P/4P complete matches, rack/tile geometry, group spaces, touch drag reorder, drag-to-discard win, reload/reconnect, rotation, results, host controls, join errors, i18n, PWA. |
+| E2E mobile (Playwright) | 19 tests | Mobile Chromium (iPhone 13/SE/Max, Pixel 7) **and** WebKit (iPhone Safari): 2P/3P/4P complete matches, physical two-row smart-snap rack across phone sizes, move/swap/insert/cross-row/gap/group/sort/reconnect, rotation, touch drag-to-discard win, results, host controls, join errors, i18n, PWA + safe-area simulation. |
 
 Run everything: `npm run test:all` (requires Playwright browsers; `npx playwright install chromium webkit` once).
 
@@ -142,13 +142,13 @@ src/
   shared/              Settings + Socket.IO/RoomView protocol shared with the client
   components/
     brand/             Authentic eagle crest (eaglePaths.json, public domain), ornaments
-    game/              Tile, TileRack (wooden shelves + groups), CenterTable, OpponentChip, Results
+    game/              Tile, TileRack (two-row snap grid, wooden shelves, groups), CenterTable, OpponentChip, Results
     room/              RoomClient, RoomGate, WaitingRoom, GameScreen
     settings/          MatchRules, PlayerCountSelector, RulesEditorSheet, SettingsPanel
     rules/             Quick rules + full illustrated rules
     ui/                Avatars, Sheet/ConfirmDialog, ProfileFields, Chrome
     providers/         AppProvider (prefs, socket, sound, haptics, PWA)
-  lib/                 i18n (EN/SQ), tileMetrics (27×40), useRackOrder, sound, socket, hooks, ui helpers
+  lib/                 i18n (EN/SQ), tileMetrics (27×40), rackGrid model, useRackOrder, sound, socket, hooks, ui helpers
 server/
   core.ts              HTTP API, Socket.IO, auth handshake, rate limits, per-recipient broadcast
   roomManager.ts       Authoritative lobby/game orchestration, timers, idempotency, persistence
